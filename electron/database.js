@@ -433,12 +433,21 @@ export function getInventory(callback) {
 }
 
 export function addInventoryItem(item, callback) {
-    const { name, price, category, type } = item;
-    const sql = 'INSERT INTO inventory (name, price, category, type) VALUES (?, ?, ?, ?)';
-    db.run(sql, [name, Number(price), category, type], function (err) {
-        if (err) return callback(err);
-        callback(null, this.lastID);
-    });
+    const { item_id, id, name, price, category, type } = item;
+    const explicitId = Number(item_id || id);
+    if (explicitId && !isNaN(explicitId)) {
+        const sql = 'INSERT OR REPLACE INTO inventory (item_id, name, price, category, type) VALUES (?, ?, ?, ?, ?)';
+        db.run(sql, [explicitId, name, Number(price), category, type], function (err) {
+            if (err) return callback(err);
+            callback(null, explicitId);
+        });
+    } else {
+        const sql = 'INSERT INTO inventory (name, price, category, type) VALUES (?, ?, ?, ?)';
+        db.run(sql, [name, Number(price), category, type], function (err) {
+            if (err) return callback(err);
+            callback(null, this.lastID);
+        });
+    }
 }
 
 export function updateInventoryItem(item, callback) {
@@ -452,8 +461,12 @@ export function updateInventoryItem(item, callback) {
 }
 
 export function deleteInventoryItem(itemId, callback) {
+    const numericId = Number(itemId);
+    if (!numericId || isNaN(numericId)) {
+        return callback(null, 0);
+    }
     const sql = 'DELETE FROM inventory WHERE item_id=?';
-    db.run(sql, [itemId], function (err) {
+    db.run(sql, [numericId], function (err) {
         if (err) return callback(err);
         callback(null, this.changes);
     });

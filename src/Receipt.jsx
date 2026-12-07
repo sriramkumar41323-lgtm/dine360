@@ -13,9 +13,9 @@ export default function Receipt({ ticket }) {
         cgst = 0,
         sgst = 0,
         grandTotal = 0,
-        restaurantName = 'Royal Spice',
-        restaurantAddress = '123 Gourmet Street, Jubilee Hills, Hyderabad',
-        restaurantPhone = '+91 98765 43210',
+        restaurantName = 'Dine360 POS',
+        restaurantAddress = '',
+        restaurantPhone = '',
         tableNumber = '',
         captain = '',
         paymentMethod = 'Cash'
@@ -45,9 +45,8 @@ export default function Receipt({ ticket }) {
             {/* Header */}
             <div className="text-center space-y-1 mb-2">
                 <h2 className="font-extrabold text-base tracking-wider uppercase">{restaurantName}</h2>
-                <p className="text-[10px] text-gray-700 leading-tight">{restaurantAddress}</p>
-                <p className="text-[10px] text-gray-700">Ph: {restaurantPhone}</p>
-                <p className="text-[10px] font-semibold text-gray-600 mt-1">GSTIN: 36ABCDE1234F1Z5</p>
+                {restaurantAddress && <p className="text-[10px] text-gray-700 leading-tight">{restaurantAddress}</p>}
+                {restaurantPhone && <p className="text-[10px] text-gray-700">Ph: {restaurantPhone}</p>}
             </div>
 
             <div className="text-center font-bold text-[10px] my-1">

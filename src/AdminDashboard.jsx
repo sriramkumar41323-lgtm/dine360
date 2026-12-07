@@ -282,21 +282,30 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                 }
             };
 
-            // ── Aggregate QR Orders ──
-            const qrList = (qrOrders || []);
-            const qrRevenue = qrList.reduce((s, o) => s + Number(o.total_amount || 0), 0);
-            const qrToday = qrList.filter(o => isTodayInIST(o.created_at));
-            const qrTodayRevenue = qrToday.reduce((s, o) => s + Number(o.total_amount || 0), 0);
-            const qrDineIn = qrList.filter(o => (o.order_type || 'Dine-In') === 'Dine-In');
-            const qrTakeaway = qrList.filter(o => (o.order_type || '') !== 'Dine-In');
-
-            // ── Aggregate Cashier Tickets ──
+            // ── Aggregate Cashier Tickets (includes all settled Dine-In/QR & Takeaway orders) ──
             const cashList = (cashierTickets || []);
             const cashRevenue = cashList.reduce((s, t) => s + Number(t.grand_total || 0), 0);
             const cashToday = cashList.filter(t => isTodayInIST(t.created_at));
             const cashTodayRevenue = cashToday.reduce((s, t) => s + Number(t.grand_total || 0), 0);
             const cashDineIn = cashList.filter(t => t.order_type === 'Dine-In');
             const cashTakeaway = cashList.filter(t => t.order_type !== 'Dine-In');
+
+            // ── Aggregate Legacy QR Orders NOT already recorded in sales_tickets (prevents double counting) ──
+            const qrList = (qrOrders || []).filter(o => {
+                const oTime = new Date(o.updated_at || o.created_at).getTime();
+                const oTable = String(o.table_name || '').toLowerCase().trim();
+                return !cashList.some(t => {
+                    const tTime = new Date(t.created_at).getTime();
+                    const tTable = String(t.table_number || '').toLowerCase().trim();
+                    return (!oTable || !tTable || oTable === tTable || tTable.includes(oTable) || oTable.includes(tTable))
+                        && Math.abs(tTime - oTime) < 120000;
+                });
+            });
+            const qrRevenue = qrList.reduce((s, o) => s + Number(o.total_amount || 0), 0);
+            const qrToday = qrList.filter(o => isTodayInIST(o.created_at));
+            const qrTodayRevenue = qrToday.reduce((s, o) => s + Number(o.total_amount || 0), 0);
+            const qrDineIn = qrList.filter(o => (o.order_type || 'Dine-In') === 'Dine-In');
+            const qrTakeaway = qrList.filter(o => (o.order_type || '') !== 'Dine-In');
 
             const totalRevenue = qrRevenue + cashRevenue;
             const totalOrders = qrList.length + cashList.length;

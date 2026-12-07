@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { supabase } from '../supabaseClient';
 
 const ipcRenderer = typeof window !== 'undefined' && window.require ? window.require('electron').ipcRenderer : null;
 
@@ -69,10 +70,34 @@ export default function PaymentScreen({ licenseInfo, onPaymentSuccess, onLogout 
             } else if (window.electronAPI && window.electronAPI.processPayment) {
                 result = await window.electronAPI.processPayment(paymentPayload);
             } else {
-                // Browser dev fallback
+                // Browser mode: save locally and sync subscription payment to Supabase
                 const newExpiry = new Date(Date.now() + currentPlan.validityDays * 24 * 60 * 60 * 1000).toISOString();
                 localStorage.setItem('dine360_plan_expiry_date', newExpiry);
                 localStorage.setItem('dine360_plan_status', 'active');
+
+                const resId = licenseInfo?.restaurantId || localStorage.getItem('dine360_restaurant_id');
+                if (resId) {
+                    try {
+                        await supabase.from('subscriptions_payments').insert({
+                            restaurant_id: resId,
+                            plan_name: paymentPayload.plan_name,
+                            amount: paymentPayload.amount,
+                            payment_method: paymentPayload.payment_method,
+                            transaction_id: paymentPayload.transaction_id,
+                            validity_days: paymentPayload.validity_days,
+                            status: 'completed'
+                        });
+                        await supabase.from('restaurants').update({
+                            plan_status: 'active',
+                            plan_validity_days: paymentPayload.validity_days,
+                            plan_expiry_date: newExpiry,
+                            updated_at: new Date().toISOString()
+                        }).eq('restaurant_id', resId);
+                    } catch (sbErr) {
+                        console.warn('Browser subscription cloud sync skipped:', sbErr);
+                    }
+                }
+
                 result = {
                     success: true,
                     days_remaining: currentPlan.validityDays,

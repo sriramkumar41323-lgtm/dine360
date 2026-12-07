@@ -36,7 +36,8 @@ import {
     registerRestaurantInCloud,
     syncTicketToCloud,
     syncInventoryItemToCloud,
-    syncAllInventoryToCloud
+    syncAllInventoryToCloud,
+    syncSubscriptionPaymentToCloud
 } from './supabaseSync.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -191,12 +192,14 @@ ipcMain.on('save-ticket', (event, orderData) => {
                 ticketId: ticketId
             });
 
-            // Asynchronously sync ticket to Supabase Cloud in background
-            getSetting('restaurant_id', (rErr, restaurantId) => {
-                if (!rErr && restaurantId) {
-                    syncTicketToCloud(restaurantId, orderData, ticketId).catch(console.warn);
-                }
-            });
+            // Asynchronously sync ticket to Supabase Cloud in background unless caller already synced
+            if (!orderData?.skipCloudSync) {
+                getSetting('restaurant_id', (rErr, restaurantId) => {
+                    if (!rErr && restaurantId) {
+                        syncTicketToCloud(restaurantId, orderData, ticketId).catch(console.warn);
+                    }
+                });
+            }
         }
     });
 });
@@ -219,7 +222,7 @@ ipcMain.on('get-dashboard-data', (event) => {
     });
 });
 
-// 1. Get Inventory List & Sync to Cloud
+// 1. Get Inventory List (offline SQLite fallback — never overwrites cloud menu with seed defaults)
 ipcMain.on('get-inventory', (event) => {
     getInventory((err, items) => {
         if (err) {
@@ -227,18 +230,11 @@ ipcMain.on('get-inventory', (event) => {
             event.reply('get-inventory-response', { success: false, error: err.message });
         } else {
             event.reply('get-inventory-response', { success: true, items });
-
-            // Sync menu inventory to Supabase in background
-            getSetting('restaurant_id', (rErr, restId) => {
-                if (!rErr && restId && items && items.length > 0) {
-                    syncAllInventoryToCloud(restId, items).catch(e => console.warn('Inventory cloud sync deferred:', e.message));
-                }
-            });
         }
     });
 });
 
-// 2. Add Inventory Item
+// 2. Add Inventory Item (preserves item_id so SQLite and Supabase never duplicate)
 ipcMain.on('add-item', (event, item) => {
     addInventoryItem(item, (err, itemId) => {
         if (err) {
@@ -247,11 +243,13 @@ ipcMain.on('add-item', (event, item) => {
         } else {
             event.reply('add-item-response', { success: true, itemId });
 
-            getSetting('restaurant_id', (rErr, restId) => {
-                if (!rErr && restId) {
-                    syncInventoryItemToCloud(restId, { ...item, id: itemId });
-                }
-            });
+            if (!item?.skipCloudSync) {
+                getSetting('restaurant_id', (rErr, restId) => {
+                    if (!rErr && restId) {
+                        syncInventoryItemToCloud(restId, { ...item, item_id: item.item_id || itemId, id: item.item_id || itemId });
+                    }
+                });
+            }
         }
     });
 });
@@ -265,11 +263,13 @@ ipcMain.on('update-item', (event, item) => {
         } else {
             event.reply('update-item-response', { success: true, changes });
 
-            getSetting('restaurant_id', (rErr, restId) => {
-                if (!rErr && restId) {
-                    syncInventoryItemToCloud(restId, item);
-                }
-            });
+            if (!item?.skipCloudSync) {
+                getSetting('restaurant_id', (rErr, restId) => {
+                    if (!rErr && restId) {
+                        syncInventoryItemToCloud(restId, item);
+                    }
+                });
+            }
         }
     });
 });
@@ -555,6 +555,11 @@ ipcMain.handle('process-payment', async (event, paymentData) => {
                 console.error('Failed to process subscription payment:', err);
                 return resolve({ success: false, error: err.message });
             }
+            getSetting('restaurant_id', (rErr, restId) => {
+                if (!rErr && restId) {
+                    syncSubscriptionPaymentToCloud(restId, paymentData, result).catch(console.warn);
+                }
+            });
             resolve(result);
         });
     });

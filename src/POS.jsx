@@ -16,10 +16,14 @@ export default function POS({
     activeTicketId: propActiveTicketId,
     setActiveTicketId: propSetActiveTicketId,
     restaurantId: propRestaurantId,
-    restaurantName: propRestaurantName
+    restaurantName: propRestaurantName,
+    restaurantAddress: propRestaurantAddress,
+    restaurantPhone: propRestaurantPhone
 }) {
     const effectiveRestaurantId = propRestaurantId || localStorage.getItem('dine360_restaurant_id') || '';
     const effectiveRestaurantName = propRestaurantName || localStorage.getItem('dine360_restaurant_name') || 'Dine360 POS';
+    const effectiveRestaurantAddress = propRestaurantAddress || [localStorage.getItem('dine360_branch'), localStorage.getItem('dine360_location')].filter(Boolean).join(', ') || '';
+    const effectiveRestaurantPhone = propRestaurantPhone || localStorage.getItem('dine360_phone') || '';
     const isManager = currentUser?.role === 'manager';
     const [menuItems, setMenuItems] = useState([]);
     const [view, setView] = useState("menu"); // "menu" | "dine-in"
@@ -911,7 +915,7 @@ export default function POS({
             }
         }
 
-        // Close ticket in SQLite/Supabase database
+        // Close existing held ticket OR save direct-settled ticket in SQLite
         if (ticketId) {
             try {
                 if (ipcRenderer && ipcRenderer.invoke) {
@@ -921,6 +925,24 @@ export default function POS({
                 }
             } catch (err) {
                 console.error('Failed to close ticket in DB:', err);
+            }
+        } else {
+            const directSavePayload = {
+                orderType: currentOrderType,
+                tableNumber: tableNumberStr,
+                subtotal: s,
+                tax: c + g,
+                grandTotal: tot,
+                paymentMethod: paymentSummary || 'Cash',
+                status: 'paid',
+                totalPaid: tot,
+                cartItems: items,
+                skipCloudSync: true
+            };
+            if (ipcRenderer && ipcRenderer.send) {
+                ipcRenderer.send('save-ticket', directSavePayload);
+            } else if (window.electronAPI?.saveTicket) {
+                window.electronAPI.saveTicket(directSavePayload);
             }
         }
 
@@ -958,6 +980,13 @@ export default function POS({
                 if (ticketErr) {
                     console.error('sales_tickets upsert error:', ticketErr);
                 } else {
+                    // Replace line items cleanly so upserting never duplicates items
+                    await supabase
+                        .from('sales_ticket_items')
+                        .delete()
+                        .eq('restaurant_id', effectiveRestaurantId)
+                        .eq('ticket_id', safeTicketId);
+
                     const lineItems = orderItems.map(i => ({
                         restaurant_id: effectiveRestaurantId,
                         ticket_id: safeTicketId,
@@ -1021,6 +1050,8 @@ export default function POS({
             ticketId: ticketId || safeTicketId,
             dailySeq: dailySeq || null,
             restaurantName: effectiveRestaurantName,
+            restaurantAddress: effectiveRestaurantAddress || undefined,
+            restaurantPhone: effectiveRestaurantPhone || undefined,
             orderType: currentOrderType,
             createdAt: new Date().toLocaleString('en-IN', {
                 timeZone: 'Asia/Kolkata',

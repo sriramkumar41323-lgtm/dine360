@@ -129,7 +129,7 @@ export async function syncInventoryItemToCloud(restaurantId, item) {
         const client = getSupabaseClient();
         await client.from('inventory').upsert({
             restaurant_id: restaurantId,
-            item_id: item.id || item.item_id,
+            item_id: item.item_id || item.id,
             name: item.name,
             price: Number(item.price || 0),
             category: item.category || 'General',
@@ -154,7 +154,7 @@ export async function syncAllInventoryToCloud(restaurantId, items = []) {
         const client = getSupabaseClient();
         const rows = items.map(item => ({
             restaurant_id: restaurantId,
-            item_id: item.id || item.item_id,
+            item_id: item.item_id || item.id,
             name: item.name,
             price: Number(item.price || 0),
             category: item.category || 'General',
@@ -172,5 +172,38 @@ export async function syncAllInventoryToCloud(restaurantId, items = []) {
         }
     } catch (err) {
         console.warn('[Supabase] Bulk inventory sync failed:', err.message);
+    }
+}
+
+/**
+ * Sync Subscription Payment & Extended Plan Expiry to Supabase Cloud
+ */
+export async function syncSubscriptionPaymentToCloud(restaurantId, paymentData, result) {
+    if (!isCloudConfigured() || !restaurantId) return;
+
+    try {
+        const client = getSupabaseClient();
+        const safePay = paymentData || {};
+
+        await client.from('subscriptions_payments').upsert({
+            restaurant_id: restaurantId,
+            plan_name: safePay.plan_name || 'Starter Monthly Plan',
+            amount: Number(safePay.amount || 0),
+            payment_method: safePay.payment_method || 'UPI',
+            transaction_id: safePay.transaction_id || result?.transaction_id || `TXN-${Date.now()}`,
+            validity_days: Number(safePay.validity_days || 30),
+            status: 'completed'
+        }, { onConflict: 'transaction_id' });
+
+        await client.from('restaurants').update({
+            plan_status: 'active',
+            plan_validity_days: Number(safePay.validity_days || 30),
+            plan_expiry_date: result?.plan_expiry_date || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+            updated_at: new Date().toISOString()
+        }).eq('restaurant_id', restaurantId);
+
+        console.log(`[Supabase] Synced subscription payment for ${restaurantId}`);
+    } catch (err) {
+        console.warn('[Supabase] Subscription payment cloud sync failed:', err.message);
     }
 }

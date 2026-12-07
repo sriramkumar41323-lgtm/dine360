@@ -80,6 +80,15 @@ export default function App() {
       if (info.ownerName) {
         localStorage.setItem('dine360_owner_name', info.ownerName);
       }
+      if (info.location) {
+        localStorage.setItem('dine360_location', info.location);
+      }
+      if (info.branch) {
+        localStorage.setItem('dine360_branch', info.branch);
+      }
+      if (info.phone) {
+        localStorage.setItem('dine360_phone', info.phone);
+      }
 
       if (hwRes && hwRes.activated === true && info.isRegistered) {
         setIsHardwareValid(true);
@@ -328,6 +337,8 @@ export default function App() {
             setActiveTicketId={setActiveTicketId}
             restaurantId={licenseInfo?.restaurantId || localStorage.getItem('dine360_restaurant_id') || ''}
             restaurantName={licenseInfo?.restaurantName || localStorage.getItem('dine360_restaurant_name') || 'Dine360 POS'}
+            restaurantAddress={[licenseInfo?.branch || localStorage.getItem('dine360_branch'), licenseInfo?.location || localStorage.getItem('dine360_location')].filter(Boolean).join(', ')}
+            restaurantPhone={licenseInfo?.phone || localStorage.getItem('dine360_phone') || ''}
           />
         )}
         {activeScreen === 'dashboard' && (

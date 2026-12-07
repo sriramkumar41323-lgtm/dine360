@@ -68,8 +68,10 @@ export default function Registration({ onRegistered, onNavigate }) {
                 localStorage.setItem('dine360_plan_expiry_date', trialEnd);
                 localStorage.setItem('dine360_plan_status', 'trial');
 
-                // Sync directly to Supabase cloud
+                // Sync directly to Supabase cloud with SHA-256 hashed password
                 try {
+                    const pwBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(password)));
+                    const pwHash = Array.from(new Uint8Array(pwBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
                     await supabase.from('restaurants').upsert({
                         restaurant_id: randId,
                         name: restaurantName,
@@ -77,7 +79,7 @@ export default function Registration({ onRegistered, onNavigate }) {
                         owner_name: ownerName,
                         branch: branch || 'Main Branch',
                         location: location,
-                        password_hash: password,
+                        password_hash: pwHash,
                         plan_status: 'trial',
                         plan_validity_days: 7,
                         trial_start_date: new Date().toISOString(),
@@ -216,6 +218,15 @@ export default function Registration({ onRegistered, onNavigate }) {
                 }
                 if (effectivePayload.owner_name) {
                     localStorage.setItem('dine360_owner_name', effectivePayload.owner_name);
+                }
+                if (effectivePayload.location) {
+                    localStorage.setItem('dine360_location', effectivePayload.location);
+                }
+                if (effectivePayload.branch) {
+                    localStorage.setItem('dine360_branch', effectivePayload.branch);
+                }
+                if (effectivePayload.phone) {
+                    localStorage.setItem('dine360_phone', effectivePayload.phone);
                 }
                 if (onRegistered) {
                     onRegistered();

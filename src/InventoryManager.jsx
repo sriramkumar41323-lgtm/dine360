@@ -18,6 +18,7 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
     const [loading, setLoading] = useState(true);
     const [formData, setFormData] = useState(DEFAULT_FORM);
     const [editingItemId, setEditingItemId] = useState(null);
+    const [editingNumericItemId, setEditingNumericItemId] = useState(null);
     const [statusMessage, setStatusMessage] = useState(null);
 
     // Dynamic Categories State & Management
@@ -231,9 +232,9 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
                 if (error) throw error;
                 setStatusMessage("Item updated successfully in Supabase!");
                 
-                // Sync SQLite
-                if (ipcRenderer) {
-                    ipcRenderer.send('update-item', { ...payload, item_id: editingItemId });
+                // Sync local SQLite without re-inserting duplicate into Supabase
+                if (ipcRenderer && editingNumericItemId) {
+                    ipcRenderer.send('update-item', { ...payload, item_id: editingNumericItemId, skipCloudSync: true });
                 }
             } else {
                 // Insert in Supabase
@@ -248,14 +249,15 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
                 if (error) throw error;
                 setStatusMessage("New item added to Supabase!");
 
-                // Sync SQLite
+                // Sync local SQLite with exact same item_id (skipCloudSync avoids duplicate upsert)
                 if (ipcRenderer) {
-                    ipcRenderer.send('add-item', { ...payload, item_id: generatedItemId });
+                    ipcRenderer.send('add-item', { ...payload, item_id: generatedItemId, skipCloudSync: true });
                 }
             }
 
             setFormData(DEFAULT_FORM);
             setEditingItemId(null);
+            setEditingNumericItemId(null);
             fetchInventory();
         } catch (err) {
             console.error("Error saving inventory item to Supabase:", err);
@@ -265,6 +267,7 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
 
     const handleEditClick = (item) => {
         setEditingItemId(item.id || item.item_id);
+        setEditingNumericItemId(item.item_id || null);
         setFormData({
             name: item.name,
             price: item.price.toString(),
@@ -274,7 +277,7 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
-    const handleDeleteClick = async (itemId, name) => {
+    const handleDeleteClick = async (itemId, name, numericItemId) => {
         if (!confirm(`Are you sure you want to delete "${name}" from inventory?`)) return;
 
         try {
@@ -282,7 +285,7 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
                 .from('inventory')
                 .delete()
                 .eq('restaurant_id', effectiveRestaurantId)
-                .or(`id.eq.${itemId},item_id.eq.${itemId}`);
+                .or(`id.eq.${itemId},item_id.eq.${numericItemId || itemId}`);
 
             if (error) throw error;
             setStatusMessage(`"${name}" deleted successfully.`);
@@ -292,14 +295,15 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
             alert(`Error deleting item: ${err.message || 'Database error'}`);
         }
 
-        // Sync SQLite
-        if (ipcRenderer) {
-            ipcRenderer.send('delete-item', itemId);
+        // Sync SQLite using numeric item_id
+        if (ipcRenderer && numericItemId) {
+            ipcRenderer.send('delete-item', Number(numericItemId));
         }
     };
 
     const handleCancelEdit = () => {
         setEditingItemId(null);
+        setEditingNumericItemId(null);
         setFormData(DEFAULT_FORM);
     };
 
@@ -516,7 +520,7 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
                                                             ✏️ Edit
                                                         </button>
                                                         <button
-                                                            onClick={() => handleDeleteClick(id, item.name)}
+                                                            onClick={() => handleDeleteClick(item.id || id, item.name, item.item_id)}
                                                             className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg font-bold text-xs transition-colors"
                                                         >
                                                             🗑️ Delete
