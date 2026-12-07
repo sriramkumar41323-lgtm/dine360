@@ -53,6 +53,7 @@ export default function POS({
     const [quickCart, setQuickCart] = useState([]);
     const [tableCarts, setTableCarts] = useState({});
     const [completedTicket, setCompletedTicket] = useState(null);
+    const [printPreviewTicket, setPrintPreviewTicket] = useState(null);
     const [printers, setPrinters] = useState([]);
     const [selectedPrinter, setSelectedPrinter] = useState('');
     const [printStatus, setPrintStatus] = useState(null);
@@ -805,22 +806,42 @@ export default function POS({
         const bSgst = bSub * 0.025;
         const bGrandTotal = bSub + bCgst + bSgst;
 
+        // Render printable receipt off-screen before triggering OS/thermal print
+        setPrintPreviewTicket({
+            ticketId: ticketId || 1,
+            orderType: 'Dine-In',
+            restaurantName: effectiveRestaurantName,
+            restaurantAddress: effectiveRestaurantAddress || undefined,
+            restaurantPhone: effectiveRestaurantPhone || undefined,
+            cart: [...items],
+            subtotal: bSub,
+            cgst: bCgst,
+            sgst: bSgst,
+            grandTotal: bGrandTotal,
+            tableNumber: tableNumberStr,
+            captain,
+            paymentMethod: 'Bill Check (Unpaid)'
+        });
+        await new Promise((r) => setTimeout(r, 80));
+
         // Print physical bill receipt
         await handlePrintReceipt();
+        setPrintPreviewTicket(null);
 
-        // Update ticket in database to status: 'bill_printed'
+        // Update ticket in database to status: 'bill_printed' (preserving subtotal, tax, and items)
         if (ticketId) {
             try {
+                const billPayload = {
+                    status: 'bill_printed',
+                    subtotal: bSub,
+                    tax: bCgst + bSgst,
+                    grandTotal: bGrandTotal,
+                    cartItems: items
+                };
                 if (ipcRenderer && ipcRenderer.invoke) {
-                    await ipcRenderer.invoke('update-open-ticket', ticketId, {
-                        status: 'bill_printed',
-                        grandTotal: bGrandTotal
-                    });
+                    await ipcRenderer.invoke('update-open-ticket', ticketId, billPayload);
                 } else if (window.electronAPI?.updateOpenTicket) {
-                    await window.electronAPI.updateOpenTicket(ticketId, {
-                        status: 'bill_printed',
-                        grandTotal: bGrandTotal
-                    });
+                    await window.electronAPI.updateOpenTicket(ticketId, billPayload);
                 }
             } catch (err) {
                 console.warn('Update ticket to bill_printed error:', err);
@@ -934,6 +955,7 @@ export default function POS({
                 tax: c + g,
                 grandTotal: tot,
                 paymentMethod: paymentSummary || 'Cash',
+                captain: tenderDetails.captain || captain,
                 status: 'paid',
                 totalPaid: tot,
                 cartItems: items,
@@ -1108,6 +1130,24 @@ export default function POS({
             }
         }
 
+        // 1b. Sync table shift to Supabase restaurant_orders so 4s polling doesn't revert QR order
+        if (effectiveRestaurantId) {
+            try {
+                await supabase
+                    .from('restaurant_orders')
+                    .update({
+                        table_id: String(toTable.id),
+                        table_name: toTable.num,
+                        updated_at: new Date().toISOString()
+                    })
+                    .eq('restaurant_id', effectiveRestaurantId)
+                    .or(`table_id.eq.${fromTable.id},table_name.eq.${fromTable.num}`)
+                    .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed']);
+            } catch (err) {
+                console.warn('Error shifting QR order in Supabase:', err);
+            }
+        }
+
         // 2. Move table carts
         setTableCarts(prev => {
             const next = { ...prev };
@@ -1178,6 +1218,24 @@ export default function POS({
                 }
             } catch (err) {
                 console.warn('Error closing merged source ticket:', err);
+            }
+        }
+
+        // 2b. Sync table merge to Supabase restaurant_orders
+        if (effectiveRestaurantId) {
+            try {
+                await supabase
+                    .from('restaurant_orders')
+                    .update({
+                        table_id: String(targetTable.id),
+                        table_name: targetTable.num,
+                        updated_at: new Date().toISOString()
+                    })
+                    .eq('restaurant_id', effectiveRestaurantId)
+                    .or(`table_id.eq.${sourceTable.id},table_name.eq.${sourceTable.num}`)
+                    .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed']);
+            } catch (err) {
+                console.warn('Error merging QR orders in Supabase:', err);
             }
         }
 
@@ -1638,6 +1696,13 @@ export default function POS({
                     captain={captain}
                     onConfirmSettle={handleConfirmSettle}
                 />
+            )}
+
+            {/* Hidden Off-screen Bill Print Preview (used when printing bill before settlement) */}
+            {printPreviewTicket && !completedTicket && (
+                <div className="fixed -left-[9999px] top-0">
+                    <Receipt ticket={printPreviewTicket} />
+                </div>
             )}
 
             {/* Thermal Receipt Preview Modal */}

@@ -261,6 +261,29 @@ export function runMigrations(callback) {
                 });
             }
 
+            // Version 5 -> 6 Migration: Store item_name & category in ticket_items and captain in tickets
+            if (currentVersion < 6) {
+                console.log('Executing SQLite Schema Migration [Version 5 -> 6]...');
+                db.run('BEGIN TRANSACTION');
+                db.run("ALTER TABLE ticket_items ADD COLUMN item_name TEXT", () => { });
+                db.run("ALTER TABLE ticket_items ADD COLUMN category TEXT", () => { });
+                db.run("ALTER TABLE tickets ADD COLUMN captain TEXT", () => { });
+                db.run('PRAGMA user_version = 6', (verErr) => {
+                    if (verErr) {
+                        db.run('ROLLBACK');
+                        console.error('Failed to set PRAGMA user_version = 6:', verErr);
+                        return;
+                    }
+                    db.run('COMMIT', (commitErr) => {
+                        if (commitErr) {
+                            console.error('Failed to commit migration [Version 5 -> 6]:', commitErr);
+                            return;
+                        }
+                        console.log('Migration [Version 5 -> 6] committed successfully. PRAGMA user_version updated to 6.');
+                    });
+                });
+            }
+
             db.get('PRAGMA user_version', (finalErr, finalRow) => {
                 const finalVer = finalRow ? finalRow.user_version : currentVersion;
                 if (callback) callback(finalErr, finalVer);
@@ -287,6 +310,7 @@ export function saveTicket(orderData, callback) {
     const grand_total = Number(safeData.grandTotal || safeData.grand_total || 0);
     const payment_method = safeData.paymentMethod || safeData.payment_method || 'Cash';
     const status = safeData.status || 'paid';
+    const captain = safeData.captain || null;
     const total_paid = safeData.totalPaid !== undefined ? Number(safeData.totalPaid) : (safeData.total_paid !== undefined ? Number(safeData.total_paid) : (status === 'open' ? 0 : grand_total));
     const items = safeData.cartItems || safeData.items || [];
 
@@ -294,11 +318,11 @@ export function saveTicket(orderData, callback) {
         db.run('BEGIN TRANSACTION');
 
         const insertTicketSql = `
-            INSERT INTO tickets (order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO tickets (order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid, captain)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `;
 
-        db.run(insertTicketSql, [order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid], function (err) {
+        db.run(insertTicketSql, [order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid, captain], function (err) {
             if (err) {
                 db.run('ROLLBACK');
                 return callback(err);
@@ -312,8 +336,8 @@ export function saveTicket(orderData, callback) {
             }
 
             const insertItemSql = `
-                INSERT INTO ticket_items (ticket_id, item_id, quantity, price_at_time, kot_printed)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO ticket_items (ticket_id, item_id, item_name, category, quantity, price_at_time, kot_printed)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
             `;
 
             const stmt = db.prepare(insertItemSql);
@@ -321,12 +345,15 @@ export function saveTicket(orderData, callback) {
             let pendingCount = items.length;
 
             items.forEach((item) => {
-                const itemId = item.id || item.item_id;
-                const quantity = item.qty || item.quantity;
-                const priceAtTime = item.price || item.price_at_time;
+                const rawId = item.id || item.item_id;
+                const itemId = Number(rawId) || 0;
+                const itemName = item.name || item.item_name || 'Item';
+                const itemCategory = item.category || 'General';
+                const quantity = item.qty || item.quantity || 1;
+                const priceAtTime = item.price || item.price_at_time || 0;
                 const kotPrinted = (item.kot_printed === 1 || item.kot_printed === true || item.kotPrinted === 1) ? 1 : 0;
 
-                stmt.run([ticketId, itemId, quantity, priceAtTime, kotPrinted], (itemErr) => {
+                stmt.run([ticketId, itemId, itemName, itemCategory, quantity, priceAtTime, kotPrinted], (itemErr) => {
                     if (itemErr && !hasError) {
                         hasError = true;
                         db.run('ROLLBACK');
@@ -356,29 +383,34 @@ export function getDashboardMetrics(callback) {
                 COALESCE(SUM(CASE WHEN date(created_at) = date('now', 'localtime') THEN grand_total ELSE 0 END), 0) AS today_revenue,
                 COALESCE(SUM(CASE WHEN date(created_at) = date('now', 'localtime') THEN 1 ELSE 0 END), 0) AS today_orders
             FROM tickets
+            WHERE status = 'paid'
         `;
 
         const topItemsSql = `
             SELECT 
-                i.name,
-                i.category,
+                COALESCE(NULLIF(ti.item_name, ''), i.name, 'Item') AS name,
+                COALESCE(NULLIF(ti.category, ''), i.category, 'General') AS category,
                 SUM(ti.quantity) AS total_qty,
                 SUM(ti.quantity * ti.price_at_time) AS total_sales
             FROM ticket_items ti
-            JOIN inventory i ON ti.item_id = i.item_id
-            GROUP BY ti.item_id
+            JOIN tickets t ON ti.ticket_id = t.ticket_id
+            LEFT JOIN inventory i ON ti.item_id = i.item_id
+            WHERE t.status = 'paid'
+            GROUP BY COALESCE(NULLIF(ti.item_name, ''), i.name, CAST(ti.item_id AS TEXT))
             ORDER BY total_qty DESC
-            LIMIT 5
+            LIMIT 8
         `;
 
         const categorySql = `
             SELECT 
-                i.category,
+                COALESCE(NULLIF(ti.category, ''), i.category, 'General') AS category,
                 SUM(ti.quantity) AS total_qty,
                 SUM(ti.quantity * ti.price_at_time) AS total_sales
             FROM ticket_items ti
-            JOIN inventory i ON ti.item_id = i.item_id
-            GROUP BY i.category
+            JOIN tickets t ON ti.ticket_id = t.ticket_id
+            LEFT JOIN inventory i ON ti.item_id = i.item_id
+            WHERE t.status = 'paid'
+            GROUP BY COALESCE(NULLIF(ti.category, ''), i.category, 'General')
             ORDER BY total_sales DESC
         `;
 
@@ -386,15 +418,18 @@ export function getDashboardMetrics(callback) {
             SELECT 
                 t.ticket_id,
                 t.order_type,
+                t.table_number,
+                t.captain,
                 t.subtotal,
                 t.tax,
                 t.grand_total,
                 t.payment_method,
                 t.created_at,
-                GROUP_CONCAT(i.name || ' (x' || ti.quantity || ')', ', ') AS item_summary
+                GROUP_CONCAT(COALESCE(NULLIF(ti.item_name, ''), i.name, 'Item') || ' (x' || ti.quantity || ')', ', ') AS item_summary
             FROM tickets t
             LEFT JOIN ticket_items ti ON t.ticket_id = ti.ticket_id
             LEFT JOIN inventory i ON ti.item_id = i.item_id
+            WHERE t.status = 'paid'
             GROUP BY t.ticket_id
             ORDER BY t.ticket_id DESC
             LIMIT 50
@@ -554,6 +589,8 @@ export function getOpenTickets(callback) {
                 ti.ticket_id,
                 ti.id AS ticket_item_id,
                 ti.item_id,
+                ti.item_name,
+                ti.category AS item_category,
                 ti.quantity AS qty,
                 ti.quantity,
                 ti.price_at_time AS price,
@@ -563,7 +600,7 @@ export function getOpenTickets(callback) {
                 i.category,
                 i.type
             FROM ticket_items ti
-            JOIN inventory i ON ti.item_id = i.item_id
+            LEFT JOIN inventory i ON ti.item_id = i.item_id
             WHERE ti.ticket_id IN (${tickets.map(() => '?').join(',')})
         `;
 
@@ -580,11 +617,11 @@ export function getOpenTickets(callback) {
                     id: item.item_id,
                     item_id: item.item_id,
                     ticket_item_id: item.ticket_item_id,
-                    name: item.name,
+                    name: item.item_name || item.name || 'Item',
                     price: item.price,
                     qty: item.qty,
                     quantity: item.quantity,
-                    category: item.category,
+                    category: item.item_category || item.category || 'General',
                     type: item.type,
                     kot_printed: (item.kot_printed === 1 || item.kot_printed === true) ? 1 : 0
                 });
@@ -620,9 +657,11 @@ export function markKotPrinted(ticketId, callback) {
 
 export function updateOpenTicket(ticketId, updatedData, callback) {
     const safeData = updatedData || {};
-    const subtotal = Number(safeData.subtotal || 0);
-    const tax = Number(safeData.tax || 0);
-    const grand_total = Number(safeData.grandTotal || safeData.grand_total || 0);
+    const subtotal = safeData.subtotal !== undefined ? Number(safeData.subtotal) : null;
+    const tax = safeData.tax !== undefined ? Number(safeData.tax) : null;
+    const rawGrand = safeData.grandTotal !== undefined ? safeData.grandTotal : safeData.grand_total;
+    const grand_total = rawGrand !== undefined ? Number(rawGrand) : null;
+    const hasExplicitItems = Array.isArray(safeData.cartItems) || Array.isArray(safeData.items);
     const items = safeData.cartItems || safeData.items || [];
     const tableNumber = safeData.tableNumber || safeData.table_number || null;
     const status = safeData.status || null;
@@ -632,7 +671,9 @@ export function updateOpenTicket(ticketId, updatedData, callback) {
 
         const updateSql = `
             UPDATE tickets
-            SET subtotal = ?, tax = ?, grand_total = ?,
+            SET subtotal = COALESCE(?, subtotal),
+                tax = COALESCE(?, tax),
+                grand_total = COALESCE(?, grand_total),
                 table_number = COALESCE(?, table_number),
                 status = COALESCE(?, status)
             WHERE ticket_id = ? AND (status = 'open' OR status = 'bill_printed')
@@ -642,6 +683,12 @@ export function updateOpenTicket(ticketId, updatedData, callback) {
             if (err) {
                 db.run('ROLLBACK');
                 return callback(err);
+            }
+
+            // Preserve existing ticket_items when only updating status / table_number
+            if (!hasExplicitItems) {
+                db.run('COMMIT');
+                return callback(null, { success: true, ticketId });
             }
 
             db.run('DELETE FROM ticket_items WHERE ticket_id = ?', [ticketId], (delErr) => {
@@ -656,8 +703,8 @@ export function updateOpenTicket(ticketId, updatedData, callback) {
                 }
 
                 const insertItemSql = `
-                    INSERT INTO ticket_items (ticket_id, item_id, quantity, price_at_time, kot_printed)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO ticket_items (ticket_id, item_id, item_name, category, quantity, price_at_time, kot_printed)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                 `;
 
                 const stmt = db.prepare(insertItemSql);
@@ -665,12 +712,14 @@ export function updateOpenTicket(ticketId, updatedData, callback) {
                 let pendingCount = items.length;
 
                 items.forEach((item) => {
-                    const itemId = item.id || item.item_id;
-                    const quantity = item.qty || item.quantity;
-                    const priceAtTime = item.price || item.price_at_time;
+                    const itemId = Number(item.id || item.item_id) || 0;
+                    const itemName = item.name || item.item_name || 'Item';
+                    const itemCategory = item.category || 'General';
+                    const quantity = item.qty || item.quantity || 1;
+                    const priceAtTime = item.price || item.price_at_time || 0;
                     const kotPrinted = (item.kot_printed === 1 || item.kot_printed === true || item.kotPrinted === 1) ? 1 : 0;
 
-                    stmt.run([ticketId, itemId, quantity, priceAtTime, kotPrinted], (itemErr) => {
+                    stmt.run([ticketId, itemId, itemName, itemCategory, quantity, priceAtTime, kotPrinted], (itemErr) => {
                         if (itemErr && !hasError) {
                             hasError = true;
                             db.run('ROLLBACK');

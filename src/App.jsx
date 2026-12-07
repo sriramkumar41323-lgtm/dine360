@@ -233,7 +233,18 @@ export default function App() {
   if (isHardwareValid === false) {
     return (
       <SecurityLockdown 
-        onResetActivation={() => { 
+        onResetActivation={async () => { 
+          try {
+            if (ipcRenderer && ipcRenderer.invoke) {
+              await ipcRenderer.invoke('reset-registration');
+            } else if (window.electronAPI?.resetRegistration) {
+              await window.electronAPI.resetRegistration();
+            }
+          } catch (err) {
+            console.warn('Reset registration warning:', err);
+          }
+          localStorage.removeItem('dine360_is_registered');
+          localStorage.removeItem('dine360_restaurant_id');
           setIsHardwareValid(true); 
           setIsRegistered(false); 
         }} 

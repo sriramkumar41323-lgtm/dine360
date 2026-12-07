@@ -8,6 +8,7 @@ const TableManager = ({ restaurantId, onNavigate }) => {
   const [tables, setTables] = useState([]);
   const [tableName, setTableName] = useState('');
   const [capacity, setCapacity] = useState(4);
+  const [section, setSection] = useState('Main Dining');
   const [isLoading, setIsLoading] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
 
@@ -136,7 +137,7 @@ const TableManager = ({ restaurantId, onNavigate }) => {
       const { error } = await supabase
         .from('restaurant_tables')
         .insert([
-          { restaurant_id: effectiveResId, table_name: tableName.trim(), seating_capacity: capacity }
+          { restaurant_id: effectiveResId, table_name: tableName.trim(), seating_capacity: capacity, section }
         ])
         .select();
 
@@ -283,6 +284,20 @@ const TableManager = ({ restaurantId, onNavigate }) => {
                 <option value={6}>6 Seater</option>
                 <option value={8}>8 Seater</option>
                 <option value={10}>10+ Seater</option>
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Section</label>
+              <select 
+                value={section} 
+                onChange={(e) => setSection(e.target.value)} 
+                className="bg-slate-50 border border-slate-300 text-slate-900 p-2.5 rounded-lg focus:outline-none focus:border-orange-500 cursor-pointer"
+              >
+                <option value="Main Dining">Main Dining</option>
+                <option value="AC Hall">AC Hall</option>
+                <option value="Outdoor / Terrace">Outdoor / Terrace</option>
+                <option value="VIP Section">VIP Section</option>
               </select>
             </div>
             

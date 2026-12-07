@@ -226,6 +226,16 @@
                             <input type="date" id="res-date" required onchange="handleDateOrTableChange()" class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold">
                         </div>
                         <div>
+                            <label class="block text-sm font-medium text-gray-300 mb-2">Party Size (Guests)</label>
+                            <select id="res-guests" class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold cursor-pointer">
+                                <option value="2">2 Guests</option>
+                                <option value="4" selected>4 Guests</option>
+                                <option value="6">6 Guests</option>
+                                <option value="8">8 Guests</option>
+                                <option value="10">10+ Guests</option>
+                            </select>
+                        </div>
+                        <div class="sm:col-span-2">
                             <label class="block text-sm font-medium text-gray-300 mb-2">Select Table & Seating</label>
                             <select id="res-table" onchange="handleDateOrTableChange()" class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold cursor-pointer">
                                 <option value="">Loading tables...</option>
@@ -1202,6 +1212,7 @@
             const startTime = document.getElementById('res-time').value;
             const endTime = document.getElementById('res-end-time').value || addMinutesToTime(startTime, 75);
             const tableId = document.getElementById('res-table').value;
+            const guests = parseInt(document.getElementById('res-guests')?.value || '2', 10) || 2;
             const submitBtn = document.getElementById('res-submit-btn');
 
             if (!name || !phone || !bookingDate || !startTime || !endTime || !tableId) {
@@ -1262,6 +1273,7 @@
                     booking_date: bookingDate,
                     start_time: startTime,
                     end_time: endTime,
+                    guests: guests,
                     status: 'Confirmed'
                 }]);
 

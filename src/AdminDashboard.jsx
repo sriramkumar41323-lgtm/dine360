@@ -170,7 +170,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
         }
     };
 
-    const loadDataFromIPC = (showLoadingSpinner = false) => {
+    const loadDataFromIPC = useCallback((showLoadingSpinner = false) => {
         if (showLoadingSpinner) setLoading(true);
 
         if (ipcRenderer) {
@@ -190,37 +190,10 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                 setLoading(false);
             });
             window.electronAPI.getDashboardData();
-        } //else {
-        //     setTimeout(() => {
-        //         setMetrics({
-        //             summary: {
-        //                 total_revenue: 1102.5,
-        //                 total_orders: 2,
-        //                 avg_order_value: 551.25,
-        //                 dine_in_revenue: 630,
-        //                 takeaway_revenue: 472.5,
-        //                 today_revenue: 1102.5,
-        //                 today_orders: 2
-        //             },
-        //             topItems: [
-        //                // { name: 'Butter Chicken', category: 'Main Course', total_qty: 1, total_sales: 450 },
-        //                // { name: 'Paneer Tikka', category: 'Starters', total_qty: 1, total_sales: 280 },
-        //                // { name: 'Garlic Naan', category: 'Breads', total_qty: 2, total_sales: 120 }
-        //             ],
-        //             categories: [
-        //                 // { category: 'Main Course', total_qty: 1, total_sales: 450 },
-        //                 // { category: 'Starters', total_qty: 1, total_sales: 280 },
-        //                 // { category: 'Breads', total_qty: 2, total_sales: 120 }
-        //             ],
-        //             recentTickets: [
-        //                 // { ticket_id: 4, order_type: 'Takeaway', subtotal: 450, tax: 22.5, grand_total: 472.5, payment_method: 'Cash', created_at: '2026-08-06 01:01:40', item_summary: 'Butter Chicken (x1)' },
-        //                 // { ticket_id: 1, order_type: 'Dine-In', subtotal: 600, tax: 30, grand_total: 630, payment_method: 'Cash', created_at: '2026-08-06 00:40:24', item_summary: 'Paneer Tikka (x1), Garlic Naan (x2)' }
-        //             ]
-        //         });
-        //         setLoading(false);
-        //     }, 0);
-        // }
-    };
+        } else {
+            fetchDashboardFromSupabase();
+        }
+    }, []);
 
     // ─── Direct Supabase Dashboard Fetch (Browser Mode, Scoped by restaurant_id) ──
     const fetchDashboardFromSupabase = useCallback(async () => {
@@ -358,6 +331,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                 return {
                     ticket_id: `QR-${o.id?.slice(0, 6)}`,
                     order_type: o.order_type || 'Dine-In',
+                    table_number: o.table_name || '-',
                     subtotal: Number(o.total_amount || 0),
                     tax: 0,
                     grand_total: Number(o.total_amount || 0),
@@ -372,6 +346,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                 return {
                     ticket_id: t.ticket_id,
                     order_type: t.order_type,
+                    table_number: t.table_number || '-',
                     subtotal: Number(t.subtotal || 0),
                     tax: Number(t.tax || 0),
                     grand_total: Number(t.grand_total || 0),
@@ -384,6 +359,11 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
             const recentTickets = [...recentQR, ...recentCash]
                 .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
                 .slice(0, 30);
+
+            // In Electron mode, if cloud has 0 orders yet, check local SQLite fallback for offline history
+            if (totalOrders === 0 && (ipcRenderer || window.electronAPI?.getDashboardData)) {
+                return false;
+            }
 
             setMetrics({
                 summary: {
@@ -401,37 +381,28 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                 categories,
                 recentTickets
             });
+            return true;
         } catch (err) {
             console.error('Dashboard Supabase fetch error:', err);
+            return false;
         } finally {
             setLoading(false);
         }
     }, [effectiveRestaurantId]);
 
-    useEffect(() => {
-        let isMounted = true;
-        if (ipcRenderer) {
-            ipcRenderer.once('get-dashboard-data-response', (event, response) => {
-                if (isMounted && response?.success) setMetrics(response.data);
-                if (isMounted) setLoading(false);
-            });
-            ipcRenderer.send('get-dashboard-data');
-        } else if (window.electronAPI?.getDashboardData) {
-            const cleanup = window.electronAPI.onDashboardDataResponse((res) => {
-                if (cleanup) cleanup();
-                if (isMounted && res?.success) setMetrics(res.data);
-                if (isMounted) setLoading(false);
-            });
-            window.electronAPI.getDashboardData();
-        } else {
-            // Browser mode: Direct Supabase fetch
-            fetchDashboardFromSupabase();
+    const loadDashboardMetrics = useCallback(async (showSpinner = false) => {
+        if (navigator.onLine && effectiveRestaurantId) {
+            const loadedFromCloud = await fetchDashboardFromSupabase();
+            if (loadedFromCloud) return;
         }
+        if (ipcRenderer || window.electronAPI?.getDashboardData) {
+            loadDataFromIPC(showSpinner);
+        }
+    }, [effectiveRestaurantId, fetchDashboardFromSupabase, loadDataFromIPC]);
 
-        return () => {
-            isMounted = false;
-        };
-    }, [fetchDashboardFromSupabase]);
+    useEffect(() => {
+        loadDashboardMetrics(true);
+    }, [loadDashboardMetrics]);
 
     const summary = metrics?.summary || {};
     const topItems = metrics?.topItems || [];
@@ -566,7 +537,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                     </button>
                     <button
                         onClick={() => {
-                            loadDataFromIPC(true);
+                            loadDashboardMetrics(true);
                             fetchReservations();
                             fetchStoreStatus();
                         }}
@@ -888,12 +859,12 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-100">
-                                    {reservations.length === 0 ? (
+                                    {reservations.filter(r => r.status === 'Confirmed' || r.status === 'Pending').length === 0 ? (
                                         <tr>
                                             <td colSpan="4" className="text-center py-6 text-gray-400 font-medium">No active reservations found.</td>
                                         </tr>
                                     ) : (
-                                        reservations.map(res => (
+                                        reservations.filter(r => r.status === 'Confirmed' || r.status === 'Pending').map(res => (
                                             <tr key={res.id} className="hover:bg-gray-50">
                                                 <td className="px-6 py-4 font-bold text-gray-900">{res.customer_name}</td>
                                                 <td className="px-6 py-4 font-semibold text-gray-700">{res.phone}</td>
@@ -902,7 +873,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                                         {res.table_id?.toString().trim().toLowerCase().startsWith('table') ? res.table_id : `Table ${res.table_id}`}
                                                     </span>
                                                 </td>
-                                                <td className="px-6 py-4 font-medium text-gray-500">{res.booking_date} ({res.start_time})</td>
+                                                <td className="px-6 py-4 font-medium text-gray-500">{res.booking_date} ({formatReservationSlot(res.start_time, res.end_time)}) • {res.guests || 2} Guests</td>
                                             </tr>
                                         ))
                                     )}
@@ -1009,6 +980,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                     <tr>
                                         <th className="px-6 py-3.5">Ticket #</th>
                                         <th className="px-6 py-3.5">Order Type</th>
+                                        <th className="px-6 py-3.5">Table</th>
                                         <th className="px-6 py-3.5">Items Summary</th>
                                         <th className="px-6 py-3.5">Payment</th>
                                         <th className="px-6 py-3.5">Grand Total</th>
@@ -1019,7 +991,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                 <tbody className="divide-y divide-gray-100">
                                     {filteredTickets.length === 0 ? (
                                         <tr>
-                                            <td colSpan="7" className="text-center py-8 text-gray-400 font-medium">
+                                            <td colSpan="8" className="text-center py-8 text-gray-400 font-medium">
                                                 No tickets found matching criteria.
                                             </td>
                                         </tr>
@@ -1032,8 +1004,9 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                                         {t.order_type}
                                                     </span>
                                                 </td>
+                                                <td className="px-6 py-4 font-semibold text-gray-700">{t.table_number || '-'}</td>
                                                 <td className="px-6 py-4 max-w-xs truncate font-medium text-gray-700">
-                                                    {t.item_summary || 'N/A'}
+                                                    {t.item_summary || 'No item details'}
                                                 </td>
                                                 <td className="px-6 py-4 font-semibold text-gray-700">{t.payment_method || 'Cash'}</td>
                                                 <td className="px-6 py-4 font-extrabold text-emerald-600">
@@ -1082,10 +1055,20 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                 <span className="text-gray-500 font-medium">Order Type</span>
                                 <span className="font-bold text-gray-800">{selectedTicket.order_type}</span>
                             </div>
+                            {selectedTicket.table_number && (
+                                <div className="flex justify-between py-1 border-b border-gray-50">
+                                    <span className="text-gray-500 font-medium">Table</span>
+                                    <span className="font-bold text-gray-800">{selectedTicket.table_number}</span>
+                                </div>
+                            )}
+                            <div className="flex justify-between py-1 border-b border-gray-50">
+                                <span className="text-gray-500 font-medium">Payment Method</span>
+                                <span className="font-bold text-gray-800">{selectedTicket.payment_method || 'Cash'}</span>
+                            </div>
                             <div className="py-2 border-b border-gray-50">
                                 <span className="text-gray-500 font-medium block mb-1">Purchased Items</span>
                                 <div className="bg-gray-50 p-3 rounded-lg text-xs font-semibold text-gray-800 leading-relaxed">
-                                    {selectedTicket.item_summary}
+                                    {selectedTicket.item_summary || 'No line items recorded'}
                                 </div>
                             </div>
                             <div className="flex justify-between py-1">

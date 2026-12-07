@@ -479,9 +479,22 @@ export default function TableGrid({
                                             <div className="w-2 h-2 rounded-full bg-emerald-600"></div>
                                         </div>
                                     )}
-                                    <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider truncate max-w-[90px]">
-                                        {table.section}
-                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                        <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider truncate max-w-[80px]">
+                                            {table.section}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setQrModalTable(table);
+                                            }}
+                                            className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-gray-100 hover:bg-orange-100 text-gray-700 hover:text-orange-700 border border-gray-200 cursor-pointer"
+                                            title="Show Table QR Code"
+                                        >
+                                            QR
+                                        </button>
+                                    </div>
                                 </div>
 
                                 {/* Middle: Table Name & Capacity / Live Bill */}

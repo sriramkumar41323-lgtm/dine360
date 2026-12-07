@@ -159,6 +159,7 @@ const CustomerPortal = () => {
       booking_date: bookingDate,
       start_time: startTime,
       end_time: endTime,
+      guests: parseInt(guests, 10) || 2,
       status: 'Confirmed'
     }]);
 
@@ -300,13 +301,24 @@ const CustomerPortal = () => {
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C534A] mb-1">Select Table</label>
                       <select value={selectedTableToBook} onChange={e => setSelectedTableToBook(e.target.value)} className="w-full px-4 py-3 rounded-xl border border-[#D9D3C5] bg-[#F7F4EE] text-[#2A2521] text-sm">
-                        <option value="1">Table 01 — 4 Seater (Family)</option>
-                        <option value="2">Table 02 — 2 Seater (Couple / Cozy)</option>
+                        {tablesList.length === 0 ? (
+                          <option value="">No tables available</option>
+                        ) : (
+                          tablesList.map(t => (
+                            <option key={t.id} value={t.table_name || t.id}>
+                              {t.table_name || `Table ${t.id}`} ({t.seating_capacity || 4} Seater)
+                            </option>
+                          ))
+                        )}
                       </select>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C534A] mb-1">Guests</label>
+                      <input type="number" min="1" max="20" value={guests} onChange={e => setGuests(e.target.value)} required className="w-full px-4 py-3 rounded-xl border border-[#D9D3C5] bg-[#F7F4EE] text-[#2A2521] text-sm" />
+                    </div>
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-[#5C534A] mb-1">Date</label>
                       <input type="date" value={bookingDate} onChange={e => setBookingDate(e.target.value)} required className="w-full px-4 py-3 rounded-xl border border-[#D9D3C5] bg-[#F7F4EE] text-[#2A2521] text-sm" />
