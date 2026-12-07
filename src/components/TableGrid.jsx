@@ -11,7 +11,7 @@ export default function TableGrid({
     onSelectTable,
     activeTicketId,
     refreshTrigger,
-    restaurantId = (localStorage.getItem('dine360_restaurant_id') || 'D360-RJY-1997'),
+    restaurantId = localStorage.getItem('dine360_restaurant_id') || '',
     tables = [],
     tableCarts = {},
     onPrintBill,
@@ -25,6 +25,7 @@ export default function TableGrid({
     const [statusFilter, setStatusFilter] = useState("All"); // "All" | "empty" | "occupied" | "bill_printed"
     const [openTickets, setOpenTickets] = useState([]);
     const [tablesList, setTablesList] = useState([]);
+    const [websiteUrl, setWebsiteUrl] = useState('https://royal-spice-website-weld.vercel.app');
     const [loading, setLoading] = useState(true);
     const [nowTime, setNowTime] = useState(Date.now());
 
@@ -45,17 +46,35 @@ export default function TableGrid({
         return () => clearInterval(timer);
     }, []);
 
-    // Fetch dynamic tables from Supabase database
+    // Fetch dynamic tables & website_url strictly for this restaurant
     const fetchTablesFromDB = useCallback(async () => {
+        const effectiveId = restaurantId || localStorage.getItem('dine360_restaurant_id');
+        if (!effectiveId) {
+            setTablesList([]);
+            return;
+        }
         try {
-            const { data, error } = await supabase.from('restaurant_tables').select('*').order('created_at', { ascending: true });
-            if (data && data.length > 0) {
-                const effectiveId = restaurantId || localStorage.getItem('dine360_restaurant_id');
-                const matched = effectiveId ? data.filter(t => t.restaurant_id === effectiveId) : [];
-                const tablesToDisplay = matched.length > 0 ? matched : data;
+            const [{ data }, { data: resData }] = await Promise.all([
+                supabase
+                    .from('restaurant_tables')
+                    .select('*')
+                    .eq('restaurant_id', effectiveId)
+                    .eq('is_active', true)
+                    .order('created_at', { ascending: true }),
+                supabase
+                    .from('restaurants')
+                    .select('website_url')
+                    .eq('restaurant_id', effectiveId)
+                    .maybeSingle()
+            ]);
 
+            if (resData?.website_url) {
+                setWebsiteUrl(resData.website_url.trim().replace(/\/+$/, ''));
+            }
+
+            if (data && data.length > 0) {
                 // Sort tables naturally
-                const sorted = [...tablesToDisplay].sort((a, b) => {
+                const sorted = [...data].sort((a, b) => {
                     const numA = parseInt((a.table_name || a.name || '').replace(/\D/g, ''), 10);
                     const numB = parseInt((b.table_name || b.name || '').replace(/\D/g, ''), 10);
                     if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
@@ -70,22 +89,12 @@ export default function TableGrid({
                 }));
                 setTablesList(formatted);
             } else {
-                // Fallback default tables if none registered yet
-                setTablesList([
-                    { id: 1, num: "T1", cap: 2, section: "Main Dining" },
-                    { id: 2, num: "T2", cap: 4, section: "Main Dining" },
-                    { id: 3, num: "T3", cap: 4, section: "Main Dining" },
-                    { id: 4, num: "T4", cap: 6, section: "AC Hall" },
-                    { id: 5, num: "T5", cap: 4, section: "AC Hall" },
-                    { id: 6, num: "T6", cap: 8, section: "VIP Section" },
-                    { id: 7, num: "T7", cap: 4, section: "Outdoor / Terrace" },
-                    { id: 8, num: "T8", cap: 4, section: "Outdoor / Terrace" }
-                ]);
+                setTablesList([]);
             }
         } catch (err) {
             console.error('Failed to fetch tables from DB:', err);
         }
-    }, []);
+    }, [restaurantId]);
 
     const fetchOpenTickets = useCallback(async () => {
         setLoading(true);
@@ -108,26 +117,30 @@ export default function TableGrid({
                 loadedTickets = res.tickets;
             }
 
-            // Realtime Sync with Supabase restaurant_orders
-            try {
-                const { data: dbOrders } = await supabase
-                    .from('restaurant_orders')
-                    .select('*')
-                    .in('status', ['Pending', 'pending']);
-                if (dbOrders && dbOrders.length > 0) {
-                    const mapped = dbOrders.map(o => ({
-                        ticket_id: o.id,
-                        table_id: o.table_id,
-                        table_number: o.table_name,
-                        status: 'occupied',
-                        grand_total: o.total_amount,
-                        created_at: o.created_at,
-                        items: typeof o.items === 'string' ? JSON.parse(o.items) : (o.items || [])
-                    }));
-                    loadedTickets = [...loadedTickets, ...mapped];
+            // Realtime Sync with Supabase restaurant_orders strictly for this restaurant
+            const effectiveId = restaurantId || localStorage.getItem('dine360_restaurant_id');
+            if (effectiveId) {
+                try {
+                    const { data: dbOrders } = await supabase
+                        .from('restaurant_orders')
+                        .select('*')
+                        .eq('restaurant_id', effectiveId)
+                        .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed']);
+                    if (dbOrders && dbOrders.length > 0) {
+                        const mapped = dbOrders.map(o => ({
+                            ticket_id: o.id,
+                            table_id: o.table_id,
+                            table_number: o.table_name,
+                            status: 'occupied',
+                            grand_total: o.total_amount,
+                            created_at: o.created_at,
+                            items: typeof o.items === 'string' ? JSON.parse(o.items) : (o.items || [])
+                        }));
+                        loadedTickets = [...loadedTickets, ...mapped];
+                    }
+                } catch (supaErr) {
+                    console.warn('Error fetching restaurant_orders in TableGrid:', supaErr);
                 }
-            } catch (supaErr) {
-                console.warn('Error fetching restaurant_orders in TableGrid:', supaErr);
             }
 
             setOpenTickets(loadedTickets);
@@ -137,7 +150,7 @@ export default function TableGrid({
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [restaurantId]);
 
     useEffect(() => {
         let isMounted = true;
@@ -401,7 +414,29 @@ export default function TableGrid({
                 </div>
             )}
 
-            {/* Visual Floor Plan Grid (Matching Image 2 Card Style with Orange Hover Glow) */}
+            {/* Visual Floor Plan Grid */}
+            {filteredTables.length === 0 && !loading ? (
+                <div className="flex-1 flex flex-col items-center justify-center p-10 bg-white rounded-2xl border border-dashed border-gray-300 text-center">
+                    <div className="text-4xl mb-3">🪑</div>
+                    <h3 className="text-base font-bold text-gray-900 mb-1">
+                        {tablesList.length === 0 ? 'No Tables Configured Yet' : 'No Matching Tables'}
+                    </h3>
+                    <p className="text-xs text-gray-500 max-w-sm mb-4">
+                        {tablesList.length === 0
+                            ? 'Add tables in Setup Tables to generate QR codes and take Dine-In orders.'
+                            : 'Try changing the section or status filter above.'}
+                    </p>
+                    {tablesList.length === 0 && onNavigate && (
+                        <button
+                            type="button"
+                            onClick={() => onNavigate('tables')}
+                            className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
+                        >
+                            ❖ Go to Setup Tables
+                        </button>
+                    )}
+                </div>
+            ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4 flex-1 overflow-y-auto pr-1">
                 {filteredTables.map(table => {
                     const openTicket = getOpenTicketForTable(table);
@@ -488,6 +523,7 @@ export default function TableGrid({
                     );
                 })}
             </div>
+            )}
 
             {/* Self-Ordering QR Table Modal */}
             {qrModalTable && (
@@ -512,7 +548,7 @@ export default function TableGrid({
                         {/* QR Code Canvas with working external URL for phones */}
                         <div className="flex justify-center p-4 bg-white rounded-xl border border-gray-200 shadow-inner">
                             <QRCodeCanvas
-                                value={`https://royal-spice-website-weld.vercel.app/?table_id=${qrModalTable.id}&res_id=${restaurantId}`}
+                                value={`${websiteUrl}/?table_id=${qrModalTable.id}&res_id=${restaurantId}`}
                                 size={190}
                                 level="H"
                                 marginSize={2}

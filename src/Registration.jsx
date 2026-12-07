@@ -100,6 +100,12 @@ export default function Registration({ onRegistered, onNavigate }) {
             }
 
             if (result && result.success) {
+                if (result.restaurant_id) {
+                    localStorage.setItem('dine360_is_registered', 'true');
+                    localStorage.setItem('dine360_restaurant_id', result.restaurant_id);
+                    if (result.restaurant_name) localStorage.setItem('dine360_restaurant_name', result.restaurant_name);
+                    localStorage.setItem('dine360_owner_name', ownerName.trim());
+                }
                 setSuccessData(result);
             } else {
                 setErrorMsg(result?.error || 'Registration failed. Please try again.');
@@ -129,18 +135,88 @@ export default function Registration({ onRegistered, onNavigate }) {
         };
 
         try {
+            // Query Supabase first so existing restaurants can log in on any terminal/browser
+            let cloudRecord = null;
+            try {
+                const identifier = loginIdentifier.trim();
+                const { data: rows } = await supabase
+                    .from('restaurants')
+                    .select('*')
+                    .or(isPhone ? `phone.eq.${identifier}` : `restaurant_id.eq.${identifier}`)
+                    .limit(1);
+
+                if (rows && rows.length > 0) {
+                    cloudRecord = rows[0];
+                }
+            } catch (sbErr) {
+                console.warn('Cloud login lookup skipped (offline fallback):', sbErr);
+            }
+
+            if (cloudRecord) {
+                // Verify password against SHA-256 hash or plain text fallback
+                const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(loginPassword)));
+                const shaHex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+                const storedHash = String(cloudRecord.password_hash || '');
+                const passwordMatches = !storedHash || storedHash === shaHex || storedHash === loginPassword;
+
+                if (!passwordMatches) {
+                    setErrorMsg('Incorrect password. Please verify and try again.');
+                    setIsLoading(false);
+                    return;
+                }
+            }
+
+            const effectivePayload = cloudRecord
+                ? {
+                    restaurant_id: cloudRecord.restaurant_id,
+                    phone: cloudRecord.phone,
+                    password: loginPassword,
+                    restaurant_name: cloudRecord.name,
+                    owner_name: cloudRecord.owner_name,
+                    branch: cloudRecord.branch,
+                    location: cloudRecord.location,
+                    plan_status: cloudRecord.plan_status,
+                    plan_expiry_date: cloudRecord.plan_expiry_date
+                }
+                : payload;
+
             let result = null;
             if (ipcRenderer && ipcRenderer.invoke) {
-                result = await ipcRenderer.invoke('login-restaurant', payload);
+                result = await ipcRenderer.invoke('login-restaurant', effectivePayload);
             } else if (window.electronAPI && window.electronAPI.loginRestaurant) {
-                result = await window.electronAPI.loginRestaurant(payload);
+                result = await window.electronAPI.loginRestaurant(effectivePayload);
             } else {
-                // Browser dev fallback
+                // Browser mode: require matched cloud record if online
+                if (!cloudRecord) {
+                    setErrorMsg('Restaurant account not found. Please check your Restaurant ID or Phone number.');
+                    setIsLoading(false);
+                    return;
+                }
                 localStorage.setItem('dine360_is_registered', 'true');
-                result = { success: true, restaurant_id: loginIdentifier };
+                localStorage.setItem('dine360_restaurant_id', cloudRecord.restaurant_id);
+                localStorage.setItem('dine360_restaurant_name', cloudRecord.name || 'Dine360 POS');
+                localStorage.setItem('dine360_owner_name', cloudRecord.owner_name || 'Owner');
+                if (cloudRecord.plan_expiry_date) localStorage.setItem('dine360_plan_expiry_date', cloudRecord.plan_expiry_date);
+                if (cloudRecord.plan_status) localStorage.setItem('dine360_plan_status', cloudRecord.plan_status);
+                result = {
+                    success: true,
+                    restaurant_id: cloudRecord.restaurant_id,
+                    restaurant_name: cloudRecord.name
+                };
             }
 
             if (result && result.success) {
+                const resolvedId = result.restaurant_id || effectivePayload.restaurant_id;
+                if (resolvedId) {
+                    localStorage.setItem('dine360_is_registered', 'true');
+                    localStorage.setItem('dine360_restaurant_id', resolvedId);
+                }
+                if (effectivePayload.restaurant_name) {
+                    localStorage.setItem('dine360_restaurant_name', effectivePayload.restaurant_name);
+                }
+                if (effectivePayload.owner_name) {
+                    localStorage.setItem('dine360_owner_name', effectivePayload.owner_name);
+                }
                 if (onRegistered) {
                     onRegistered();
                 } else if (onNavigate) {

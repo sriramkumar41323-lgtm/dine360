@@ -38,27 +38,34 @@ const CustomerPortal = () => {
     const { data } = await supabase
       .from('restaurant_tables')
       .select('table_name')
+      .eq('restaurant_id', restaurantId)
       .eq('id', tableId)
-      .single();
-    if (data) setTableName(data.table_name);
+      .maybeSingle();
+    if (data?.table_name) setTableName(data.table_name);
   };
 
   const fetchAvailableTables = async () => {
-    const { data } = await supabase.from('restaurant_tables').select('*');
+    const { data } = await supabase
+      .from('restaurant_tables')
+      .select('*')
+      .eq('restaurant_id', restaurantId)
+      .eq('is_active', true);
     if (data && data.length > 0) {
       setTablesList(data);
       setSelectedTableToBook(data[0].id);
     } else {
-      setTablesList([
-        { id: 1, table_name: 'Table 01' },
-        { id: 2, table_name: 'Table 02' }
-      ]);
-      setSelectedTableToBook(1);
+      setTablesList([]);
+      setSelectedTableToBook('');
     }
   };
 
   const fetchMenuItems = async () => {
-    const { data } = await supabase.from('inventory_items').select('*');
+    const { data } = await supabase
+      .from('inventory')
+      .select('*')
+      .eq('restaurant_id', restaurantId)
+      .eq('is_active', true)
+      .order('name', { ascending: true });
     if (data && data.length > 0) {
       setMenuItems(data.map(i => ({
         id: i.item_id || i.id,
@@ -66,17 +73,10 @@ const CustomerPortal = () => {
         price: i.price,
         category: (i.category || 'starters').toLowerCase(),
         desc: i.desc || 'Authentic traditional recipe prepared with care.',
-        img: i.img || 'https://placehold.co/400x300/efece6/8c6d36?text=Royal+Dish'
+        img: i.img || 'https://placehold.co/400x300/efece6/8c6d36?text=Dish'
       })));
     } else {
-      setMenuItems([
-        { id: 1, name: "Hyderabadi Chicken Dum Biryani", category: "biryani", price: 320, desc: "Authentic long-grain basmati rice cooked with tender chicken and aromatic spices.", img: "https://placehold.co/400x300/efece6/8c6d36?text=Chicken+Biryani" },
-        { id: 2, name: "Mutton Masala Biryani", category: "biryani", price: 450, desc: "Rich and flavorful basmati rice layered with juicy tender mutton pieces.", img: "https://placehold.co/400x300/efece6/8c6d36?text=Mutton+Biryani" },
-        { id: 3, name: "Chicken 65 Starter", category: "starters", price: 260, desc: "Crispy, deep-fried spicy chicken starter tossed with curry leaves.", img: "https://placehold.co/400x300/efece6/8c6d36?text=Chicken+65" },
-        { id: 4, name: "Paneer Tikka", category: "starters", price: 240, desc: "Marinated cottage cheese cubes grilled to smoky perfection in a clay oven.", img: "https://placehold.co/400x300/efece6/8c6d36?text=Paneer+Tikka" },
-        { id: 5, name: "Special Karam Dosa", category: "tiffins", price: 120, desc: "Crispy crepe smeared with spicy red chili paste and pure ghee.", img: "https://placehold.co/400x300/efece6/8c6d36?text=Karam+Dosa" },
-        { id: 6, name: "Gulab Jamun", category: "desserts", price: 90, desc: "Deep-fried milk solid dumplings soaked in warm sugar syrup.", img: "https://placehold.co/400x300/efece6/8c6d36?text=Gulab+Jamun" }
-      ]);
+      setMenuItems([]);
     }
   };
 

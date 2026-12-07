@@ -46,13 +46,13 @@
 </head>
 <body class="bg-darkBg text-gray-200 antialiased selection:bg-gold selection:text-black">
 
-    <nav class="fixed top-0 left-0 w-full z-50 bg-black/80 backdrop-blur-md border-b border-gold/20 transition-all duration-300" id="navbar">
+    <nav class="fixed top-0 left-0 w-full z-50 bg-black/85 backdrop-blur-md border-b border-gold/20 transition-all duration-300" id="navbar">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="flex items-center justify-between h-20">
                 <!-- Brand Logo & Live Status -->
                 <div class="flex items-center space-x-3">
                     <a href="#home" class="flex items-center space-x-2">
-                        <span class="text-2xl md:text-3xl font-serif font-bold tracking-wider text-gold">ROYAL SPICE</span>
+                        <span id="nav-brand-name" class="text-2xl md:text-3xl font-serif font-bold tracking-wider text-gold uppercase">ROYAL SPICE</span>
                         <span class="text-xs uppercase tracking-widest text-gray-400 hidden sm:inline-block">| Fine Dining</span>
                     </a>
                     <div id="restaurant-status-badge" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border border-emerald-500/50 bg-emerald-950/40 text-emerald-400">
@@ -79,7 +79,7 @@
 
                 <!-- Mobile Menu Button -->
                 <div class="md:hidden flex items-center space-x-3">
-                    <button id="mobile-menu-btn" class="text-gold focus:outline-none text-2xl">
+                    <button id="mobile-menu-btn" onclick="toggleMobileMenu()" class="text-gold focus:outline-none text-2xl cursor-pointer">
                         <i class="fa-solid fa-bars"></i>
                     </button>
                 </div>
@@ -88,13 +88,13 @@
 
         <!-- Mobile Dropdown Menu -->
         <div id="mobile-menu" class="hidden md:hidden bg-black/95 border-b border-gold/20 px-4 pt-2 pb-6 space-y-4">
-            <a href="#home" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Home</a>
-            <a href="#about" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">About</a>
-            <a href="#menu" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Menu</a>
-            <a href="#reservation" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Reservation</a>
-            <a href="#contact" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Contact</a>
+            <a href="#home" onclick="toggleMobileMenu(false)" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Home</a>
+            <a href="#about" onclick="toggleMobileMenu(false)" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">About</a>
+            <a href="#menu" onclick="toggleMobileMenu(false)" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Menu</a>
+            <a href="#reservation" onclick="toggleMobileMenu(false)" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Reservation</a>
+            <a href="#contact" onclick="toggleMobileMenu(false)" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Contact</a>
             <div class="text-center pt-2">
-                <a href="#reservation" class="inline-block w-full py-3 bg-gold text-black font-semibold text-sm tracking-widest uppercase rounded-full">
+                <a href="#reservation" onclick="toggleMobileMenu(false)" class="inline-block w-full py-3 bg-gold text-black font-semibold text-sm tracking-widest uppercase rounded-full">
                     Book a Table
                 </a>
             </div>
@@ -103,7 +103,7 @@
 
     <section id="home" class="relative h-screen flex items-center justify-center overflow-hidden">
         <div class="absolute inset-0 z-0">
-            <img src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1920&q=80" alt="Royal Spice Ambiance" class="w-full h-full object-cover filter brightness-50 scale-105 animate-pulse duration-[10000ms]">
+            <img src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1920&q=80" alt="Restaurant Ambiance" class="w-full h-full object-cover filter brightness-50 scale-105">
             <div class="absolute inset-0 bg-gradient-to-t from-darkBg via-black/40 to-black/60"></div>
         </div>
 
@@ -112,7 +112,7 @@
                 Authentic Indian Royal Flavors
             </span>
             <h1 class="text-4xl sm:text-6xl md:text-7xl font-serif font-bold text-white mb-6 leading-tight">
-                Welcome to <span class="text-gold italic">Royal Spice</span>
+                Welcome to <span id="hero-brand-name" class="text-gold italic">Royal Spice</span>
             </h1>
             <p class="text-gray-300 text-base sm:text-lg md:text-xl max-w-2xl mx-auto mb-10 font-light leading-relaxed">
                 Experience heritage recipes crafted with aromatic spices, fresh ingredients, and royal hospitality.
@@ -148,7 +148,7 @@
                         Royal Recipes & <span class="text-gold italic">Timeless Tradition</span>
                     </h2>
                     <p class="text-gray-300 text-base sm:text-lg mb-6 leading-relaxed font-light">
-                        At Royal Spice, we bring centuries-old culinary traditions from the royal kitchens of India straight to your table. Every dish is a symphony of hand-ground spices, tender meats, fresh farm vegetables, and authentic passion, served in an exquisite, majestic ambiance.
+                        At <span id="about-brand-name">Royal Spice</span>, we bring centuries-old culinary traditions straight to your table. Every dish is crafted with hand-ground spices, fresh farm ingredients, and authentic passion, served in an exquisite ambiance.
                     </p>
                     <div class="grid grid-cols-2 gap-6 my-8 border-y border-white/10 py-6">
                         <div>
@@ -162,7 +162,7 @@
                     </div>
                     <div class="flex items-center space-x-4">
                         <div class="h-px bg-gold w-16"></div>
-                        <span class="font-serif italic text-gold text-lg">"Master Chef Raghavan"</span>
+                        <span class="font-serif italic text-gold text-lg">"Crafted Fresh Daily"</span>
                     </div>
                 </div>
             </div>
@@ -171,27 +171,22 @@
 
     <section id="menu" class="py-24 bg-[#141414] relative">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="text-center max-w-3xl mx-auto mb-16">
+            <div class="text-center max-w-3xl mx-auto mb-12">
                 <span class="text-gold uppercase tracking-[0.2em] text-sm font-semibold block mb-3">Culinary Masterpieces</span>
-                <h2 class="text-3xl sm:text-5xl font-serif font-bold text-white mb-4">Royal Spice Menu</h2>
+                <h2 id="menu-heading" class="text-3xl sm:text-5xl font-serif font-bold text-white mb-4">Our Signature Menu</h2>
                 <p class="text-gray-400 text-base sm:text-lg font-light">Explore our handcrafted starters, rich gravies, aromatic biryanis, and refreshing beverages.</p>
             </div>
 
-            <!-- Category Filter Tabs -->
-            <div class="flex justify-center flex-wrap gap-3 mb-12">
-                <button onclick="filterMenu('all')" class="menu-tab active px-6 py-2.5 rounded-full text-sm uppercase tracking-wider font-semibold transition-all duration-300 bg-gold text-black">All</button>
-                <button onclick="filterMenu('starters')" class="menu-tab px-6 py-2.5 rounded-full text-sm uppercase tracking-wider font-semibold transition-all duration-300 bg-cardBg text-gray-300 hover:border-gold border border-white/10">Starters</button>
-                <button onclick="filterMenu('mains')" class="menu-tab px-6 py-2.5 rounded-full text-sm uppercase tracking-wider font-semibold transition-all duration-300 bg-cardBg text-gray-300 hover:border-gold border border-white/10">Main Course</button>
-                <button onclick="filterMenu('biryanis')" class="menu-tab px-6 py-2.5 rounded-full text-sm uppercase tracking-wider font-semibold transition-all duration-300 bg-cardBg text-gray-300 hover:border-gold border border-white/10">Biryanis</button>
-                <button onclick="filterMenu('breads')" class="menu-tab px-6 py-2.5 rounded-full text-sm uppercase tracking-wider font-semibold transition-all duration-300 bg-cardBg text-gray-300 hover:border-gold border border-white/10">Breads</button>
-                <button onclick="filterMenu('beverages')" class="menu-tab px-6 py-2.5 rounded-full text-sm uppercase tracking-wider font-semibold transition-all duration-300 bg-cardBg text-gray-300 hover:border-gold border border-white/10">Beverages</button>
+            <!-- Dynamic Category Filter Tabs (Built from Supabase inventory categories) -->
+            <div id="menu-category-tabs" class="flex justify-center flex-wrap gap-3 mb-12">
+                <button onclick="filterMenu('all', this)" class="menu-tab active px-6 py-2.5 rounded-full text-sm uppercase tracking-wider font-semibold transition-all duration-300 bg-gold text-black cursor-pointer">All</button>
             </div>
 
             <!-- Menu Grid (Dynamically Populated from Supabase) -->
-            <div id="menu-grid" class="grid grid-cols-1 md:grid-cols-2 gap-8">
+            <div id="menu-grid" class="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div class="col-span-full flex flex-col items-center justify-center py-16 text-gray-400">
                     <div class="animate-spin text-3xl text-gold mb-3">⏳</div>
-                    <p class="text-sm">Loading authentic royal menu...</p>
+                    <p class="text-sm">Loading live menu from restaurant POS...</p>
                 </div>
             </div>
         </div>
@@ -233,10 +228,7 @@
                         <div>
                             <label class="block text-sm font-medium text-gray-300 mb-2">Select Table & Seating</label>
                             <select id="res-table" onchange="handleDateOrTableChange()" class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold cursor-pointer">
-                                <option value="Table 1">Table 1 (4-Seater • Main Dining)</option>
-                                <option value="Table 2">Table 2 (6-Seater Family • AC Hall)</option>
-                                <option value="Table 3">Table 3 (4-Seater • Main Dining)</option>
-                                <option value="Table 4">Table 4 (4-Seater • Outdoor)</option>
+                                <option value="">Loading tables...</option>
                             </select>
                         </div>
 
@@ -293,51 +285,209 @@
     </section>
 
     <!-- Footer -->
-    <footer id="contact" class="bg-black border-t border-gold/20 pt-16 pb-12">
+    <footer id="contact" class="bg-black border-t border-gold/20 pt-16 pb-28">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="grid grid-cols-1 md:grid-cols-4 gap-10 mb-12">
                 <div class="space-y-4">
-                    <span class="text-2xl font-serif font-bold tracking-wider text-gold">ROYAL SPICE</span>
+                    <span id="footer-brand-name" class="text-2xl font-serif font-bold tracking-wider text-gold uppercase">ROYAL SPICE</span>
                     <p class="text-gray-400 text-sm leading-relaxed font-light">
                         The ultimate destination for authentic Indian fine dining, rich gravies, and royal hospitality.
                     </p>
                 </div>
                 <div>
                     <h3 class="text-white font-serif font-bold text-lg mb-4">Opening Hours</h3>
-                    <p class="text-gray-400 text-sm">Mon - Sun: 11:30 AM - 11:30 PM</p>
+                    <p class="text-gray-400 text-sm">Mon - Sun: 11:00 AM - 11:30 PM</p>
                 </div>
                 <div>
                     <h3 class="text-white font-serif font-bold text-lg mb-4">Location</h3>
-                    <p class="text-gray-400 text-sm leading-relaxed">Banjara Hills Road No. 2, Hyderabad</p>
+                    <p id="footer-location" class="text-gray-400 text-sm leading-relaxed">India</p>
                 </div>
                 <div>
                     <h3 class="text-white font-serif font-bold text-lg mb-4">Contact</h3>
-                    <p class="text-gold text-sm font-semibold">+91 98765 12345</p>
+                    <p id="footer-phone" class="text-gold text-sm font-semibold">+91 98765 12345</p>
                 </div>
             </div>
             <div class="border-t border-white/10 pt-8 text-center text-gray-500 text-xs">
-                &copy; 2026 Royal Spice Fine Dining Restaurant. All rights reserved.
+                &copy; 2026 <span id="footer-copy-name">Royal Spice</span>. Powered by Dine360 POS.
             </div>
         </div>
     </footer>
 
-    <!-- Supabase & Script Integration -->
+    <!-- Cart Slide-Over Drawer Modal -->
+    <div id="cart-drawer" class="hidden fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex justify-end">
+        <div class="bg-cardBg border-l border-gold/30 w-full max-w-md h-full p-6 flex flex-col justify-between shadow-2xl">
+            <div class="flex items-center justify-between pb-4 border-b border-white/10">
+                <div>
+                    <h3 class="text-xl font-serif font-bold text-gold">Your Table Cart</h3>
+                    <p id="drawer-table-label" class="text-xs text-gray-400 mt-0.5">Dine-In Order</p>
+                </div>
+                <button onclick="closeCartDrawer()" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center font-bold cursor-pointer">
+                    ✕
+                </button>
+            </div>
+
+            <div id="cart-drawer-items" class="flex-1 overflow-y-auto py-4 space-y-3">
+                <!-- Populated dynamically -->
+            </div>
+
+            <div class="pt-4 border-t border-white/10 space-y-3">
+                <div class="grid grid-cols-2 gap-2">
+                    <input type="text" id="order-customer-name" placeholder="Your Name (Optional)" class="bg-black border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-gold">
+                    <input type="tel" id="order-customer-phone" placeholder="Phone (Optional)" class="bg-black border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-gold">
+                </div>
+                <div class="flex justify-between items-center text-base font-bold pt-1">
+                    <span class="text-gray-300">Total Amount</span>
+                    <span id="cart-drawer-total" class="text-gold text-xl font-serif">₹0.00</span>
+                </div>
+                <button id="drawer-send-btn" onclick="placeOrder(currentTableId, currentResId)" class="w-full py-3.5 bg-gold hover:bg-gold-light text-black font-bold uppercase tracking-wider rounded-xl transition-all shadow-lg cursor-pointer flex items-center justify-center gap-2 text-sm">
+                    <i class="fa-solid fa-bell-concierge"></i> Send Order to Counter
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Supabase & Multi-Tenant Client Script -->
     <script>
-        // User's Own Official Supabase Credentials
+        // =========================================================================
+        // MULTI-TENANT CONFIGURATION
+        // To deploy this website for a specific restaurant client, set their ID here.
+        // Any QR code with ?res_id=... in the URL automatically overrides this.
+        // =========================================================================
         const SUPABASE_URL = 'https://gdeqycudvaooypkoiqkj.supabase.co';
         const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdkZXF5Y3VkdmFvb3lwa29pcWtqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwOTM0MzUsImV4cCI6MjEwMzY2OTQzNX0.foEik180bUqWRtVAALsKukt_gE7HeCdWk1A3DOwV0u4';
+        const DEFAULT_RESTAURANT_ID = 'D360-RAJ-4866';
 
-        // Safe global client initialization
-        const activeSupabase = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        const activeSupabase = window.supabase
+            ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+            : supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
         let activeMenuItems = [];
+        let activeCategoryFilter = 'all';
         let currentTableId = null;
-        let currentResId = null;
+        let currentTableName = null;
+        let currentResId = DEFAULT_RESTAURANT_ID;
+        let currentRestaurantProfile = null;
+        let cart = []; // [{ id, item_id, name, price, category, qty }]
+        let activeReservationsForDate = [];
 
-        // 1. Dynamic Menu Loader from Supabase
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function normalizeCat(cat) {
+            return String(cat || 'General').trim().toLowerCase();
+        }
+
+        window.toggleMobileMenu = function(forceState) {
+            const mobileMenu = document.getElementById('mobile-menu');
+            if (!mobileMenu) return;
+            if (typeof forceState === 'boolean') {
+                mobileMenu.classList.toggle('hidden', !forceState);
+            } else {
+                mobileMenu.classList.toggle('hidden');
+            }
+        };
+
+        // 1. Load Restaurant Profile & Branding strictly for currentResId
+        async function loadRestaurantProfile() {
+            try {
+                const { data, error } = await activeSupabase
+                    .from('restaurants')
+                    .select('restaurant_id, name, phone, branch, location, is_active')
+                    .eq('restaurant_id', currentResId)
+                    .maybeSingle();
+
+                if (!error && data) {
+                    currentRestaurantProfile = data;
+                    const displayName = data.name || 'Royal Spice';
+                    document.title = `${displayName} - Menu & Table Booking`;
+
+                    const navBrand = document.getElementById('nav-brand-name');
+                    const heroBrand = document.getElementById('hero-brand-name');
+                    const aboutBrand = document.getElementById('about-brand-name');
+                    const menuHeading = document.getElementById('menu-heading');
+                    const footerBrand = document.getElementById('footer-brand-name');
+                    const footerCopy = document.getElementById('footer-copy-name');
+                    const footerLocation = document.getElementById('footer-location');
+                    const footerPhone = document.getElementById('footer-phone');
+
+                    if (navBrand && !currentTableId) navBrand.textContent = displayName.toUpperCase();
+                    if (heroBrand) heroBrand.textContent = displayName;
+                    if (aboutBrand) aboutBrand.textContent = displayName;
+                    if (menuHeading) menuHeading.textContent = `${displayName} Menu`;
+                    if (footerBrand) footerBrand.textContent = displayName.toUpperCase();
+                    if (footerCopy) footerCopy.textContent = displayName;
+
+                    if (footerLocation && data.location) {
+                        let locText = data.location;
+                        try {
+                            const parsed = typeof data.location === 'string' && data.location.trim().startsWith('{')
+                                ? JSON.parse(data.location)
+                                : null;
+                            if (parsed && parsed.address) locText = parsed.address;
+                        } catch {}
+                        footerLocation.textContent = data.branch ? `${data.branch}, ${locText}` : locText;
+                    }
+                    if (footerPhone && data.phone) {
+                        footerPhone.textContent = data.phone;
+                    }
+                }
+            } catch (err) {
+                console.warn('Error loading restaurant profile:', err);
+            }
+        }
+
+        // 2. Resolve Human-Readable Table Name for QR Table ID
+        async function loadTableInfo(tableId) {
+            if (!tableId) return;
+            currentTableName = `Table ${tableId}`;
+
+            try {
+                let query = activeSupabase
+                    .from('restaurant_tables')
+                    .select('id, restaurant_id, table_name, seating_capacity')
+                    .eq('id', tableId);
+
+                if (currentResId) {
+                    query = query.eq('restaurant_id', currentResId);
+                }
+
+                const { data, error } = await query.maybeSingle();
+                if (!error && data && data.table_name) {
+                    currentTableName = data.table_name;
+                }
+            } catch (err) {
+                console.warn('Could not resolve table name:', err);
+            }
+
+            updateTableDisplayLabels();
+        }
+
+        function updateTableDisplayLabels() {
+            const label = currentTableName || (currentTableId ? `Table ${currentTableId}` : 'Dine-In');
+            const brand = currentRestaurantProfile?.name ? currentRestaurantProfile.name.toUpperCase() : 'ROYAL SPICE';
+
+            const navTitle = document.getElementById('dinein-nav-title');
+            const navBadge = document.getElementById('dinein-location-badge');
+            const barTitle = document.getElementById('cart-bar-table-title');
+            const drawerLabel = document.getElementById('drawer-table-label');
+
+            if (navTitle) navTitle.textContent = `${brand} — ${label}`;
+            if (navBadge) navBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>🍽️ ${escapeHtml(label)} Dine-In</span>`;
+            if (barTitle) barTitle.textContent = `${label} Order`;
+            if (drawerLabel) drawerLabel.textContent = `${label} • Dine-In Order`;
+        }
+
+        // 3. Dynamic Menu Loader strictly scoped to currentResId
         async function loadDynamicMenu(tableId, resId) {
-            currentTableId = tableId;
-            currentResId = resId;
+            currentTableId = tableId || null;
+            if (resId) currentResId = resId;
+
             const menuGrid = document.getElementById('menu-grid');
             if (!menuGrid) return;
 
@@ -345,174 +495,148 @@
                 const { data, error } = await activeSupabase
                     .from('inventory')
                     .select('*')
+                    .eq('restaurant_id', currentResId)
                     .eq('is_active', true)
                     .order('name', { ascending: true });
 
                 if (!error && data) {
                     activeMenuItems = data;
-                    renderMenuCards(activeMenuItems, tableId);
+                    renderCategoryTabs(activeMenuItems);
+                    renderMenuCards();
                     return;
                 }
+                console.warn('Supabase inventory error:', error);
             } catch (err) {
                 console.warn('Error loading inventory from Supabase:', err);
             }
 
-            renderMenuCards([], tableId);
+            activeMenuItems = [];
+            renderCategoryTabs([]);
+            renderMenuCards();
         }
 
-        function renderMenuCards(items, tableId) {
+        function renderCategoryTabs(items) {
+            const tabsContainer = document.getElementById('menu-category-tabs');
+            if (!tabsContainer) return;
+
+            const seen = new Set();
+            const categories = [];
+            (items || []).forEach(item => {
+                const raw = String(item.category || 'General').trim();
+                const key = normalizeCat(raw);
+                if (raw && !seen.has(key)) {
+                    seen.add(key);
+                    categories.push({ key, label: raw });
+                }
+            });
+
+            if (activeCategoryFilter !== 'all' && !seen.has(activeCategoryFilter)) {
+                activeCategoryFilter = 'all';
+            }
+
+            const allBtnClass = activeCategoryFilter === 'all'
+                ? 'bg-gold text-black'
+                : 'bg-cardBg text-gray-300 hover:border-gold border border-white/10';
+
+            let html = `<button onclick="filterMenu('all')" class="menu-tab px-6 py-2.5 rounded-full text-sm uppercase tracking-wider font-semibold transition-all duration-300 cursor-pointer ${allBtnClass}">All</button>`;
+
+            categories.forEach(cat => {
+                const isActive = activeCategoryFilter === cat.key;
+                const btnClass = isActive
+                    ? 'bg-gold text-black'
+                    : 'bg-cardBg text-gray-300 hover:border-gold border border-white/10';
+                html += `<button onclick="filterMenu('${escapeHtml(cat.key)}')" class="menu-tab px-6 py-2.5 rounded-full text-sm uppercase tracking-wider font-semibold transition-all duration-300 cursor-pointer ${btnClass}">${escapeHtml(cat.label)}</button>`;
+            });
+
+            tabsContainer.innerHTML = html;
+        }
+
+        function getCartItemQty(itemId) {
+            const found = cart.find(c => String(c.id) === String(itemId));
+            return found ? found.qty : 0;
+        }
+
+        function renderMenuCards() {
             const menuGrid = document.getElementById('menu-grid');
             if (!menuGrid) return;
 
-            if (!items || items.length === 0) {
+            const filtered = activeCategoryFilter === 'all'
+                ? activeMenuItems
+                : activeMenuItems.filter(item => normalizeCat(item.category) === activeCategoryFilter);
+
+            if (!filtered || filtered.length === 0) {
                 menuGrid.innerHTML = `
                     <div class="col-span-full text-center py-16 text-gray-400 bg-cardBg/40 border border-white/5 rounded-2xl">
                         <div class="text-4xl mb-3">🍽️</div>
-                        <h4 class="text-2xl font-serif text-white mb-2">Our Menu is Being Updated</h4>
-                        <p class="text-sm">Please check back in a few moments or ask our dining staff.</p>
+                        <h4 class="text-2xl font-serif text-white mb-2">Menu Coming Soon</h4>
+                        <p class="text-sm">No active dishes found for restaurant <span class="text-gold font-mono">${escapeHtml(currentResId)}</span>.</p>
                     </div>
                 `;
                 return;
             }
 
-            menuGrid.innerHTML = items.map(item => {
-                const catLower = (item.category || 'general').toLowerCase();
-                let catClass = 'starters';
-                if (catLower.includes('main') || catLower.includes('curry')) catClass = 'mains';
-                else if (catLower.includes('biryani') || catLower.includes('rice')) catClass = 'biryanis';
-                else if (catLower.includes('bread') || catLower.includes('roti') || catLower.includes('naan')) catClass = 'breads';
-                else if (catLower.includes('beverage') || catLower.includes('drink') || catLower.includes('soda')) catClass = 'beverages';
-
-                const isVeg = item.type === 'veg';
+            menuGrid.innerHTML = filtered.map(item => {
+                const itemId = item.item_id || item.id;
+                const isVeg = String(item.type || '').toLowerCase() === 'veg';
                 const price = Number(item.price) || 0;
+                const qty = getCartItemQty(itemId);
+
+                let actionHtml = `<span class="text-gold font-serif font-bold text-lg">₹${price.toFixed(2)}</span>`;
+                if (currentTableId) {
+                    if (qty > 0) {
+                        actionHtml = `
+                            <div class="flex items-center gap-2 bg-black/70 border border-gold/50 rounded-xl p-1 shrink-0">
+                                <button onclick="changeQty('${escapeHtml(itemId)}', -1)" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer">-</button>
+                                <span class="w-6 text-center text-sm font-bold text-gold">${qty}</span>
+                                <button onclick="changeQty('${escapeHtml(itemId)}', 1)" class="w-8 h-8 rounded-lg bg-gold hover:bg-gold-light text-black font-bold cursor-pointer">+</button>
+                            </div>
+                        `;
+                    } else {
+                        actionHtml = `
+                            <button onclick="addToCart('${escapeHtml(itemId)}')" class="px-4 py-2.5 bg-gold text-black font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-gold-light transition-all shadow-md cursor-pointer flex items-center gap-1.5 shrink-0">
+                                <i class="fa-solid fa-cart-plus"></i> Add
+                            </button>
+                        `;
+                    }
+                }
 
                 return `
-                    <div class="menu-item ${catClass} flex items-center justify-between p-6 bg-cardBg rounded-xl border border-white/5 hover:border-gold/50 transition-all duration-300 group">
-                        <div class="flex items-center space-x-4">
+                    <div class="menu-item flex items-center justify-between p-6 bg-cardBg rounded-xl border border-white/5 hover:border-gold/50 transition-all duration-300 group gap-4">
+                        <div class="flex items-center space-x-4 min-w-0">
                             <div class="w-16 h-16 rounded-xl bg-black/60 border border-gold/20 flex items-center justify-center text-2xl group-hover:scale-105 transition-transform shrink-0">
                                 ${isVeg ? '🌱' : '🍗'}
                             </div>
-                            <div>
+                            <div class="min-w-0">
                                 <div class="flex items-center gap-2">
-                                    <span class="w-2.5 h-2.5 rounded-full ${isVeg ? 'bg-emerald-400' : 'bg-red-500'}"></span>
-                                    <h3 class="text-xl font-serif font-bold text-white group-hover:text-gold transition-colors">${item.name}</h3>
+                                    <span class="w-2.5 h-2.5 rounded-full shrink-0 ${isVeg ? 'bg-emerald-400' : 'bg-red-500'}"></span>
+                                    <h3 class="text-lg sm:text-xl font-serif font-bold text-white group-hover:text-gold transition-colors truncate">${escapeHtml(item.name)}</h3>
                                 </div>
-                                <span class="text-[11px] uppercase tracking-wider text-gray-400 mt-1 inline-block">${item.category || 'Special'}</span>
+                                <span class="text-[11px] uppercase tracking-wider text-gray-400 mt-1 inline-block">${escapeHtml(item.category || 'Special')}</span>
                                 <div class="text-gold font-bold text-base mt-1">₹${price.toFixed(2)}</div>
                             </div>
                         </div>
-                        ${tableId ? `
-                            <button onclick="addToCart('${item.name.replace(/'/g, "\\'")}', ${price}, '${tableId}')" class="px-4 py-2.5 bg-gold text-black font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-gold-light transition-all shadow-md cursor-pointer flex items-center gap-1.5 shrink-0">
-                                <i class="fa-solid fa-cart-plus"></i> Add
-                            </button>
-                        ` : `
-                            <span class="text-gold font-serif font-bold text-lg">₹${price.toFixed(2)}</span>
-                        `}
+                        ${actionHtml}
                     </div>
                 `;
             }).join('');
         }
 
-        // Page load initialization
-        window.addEventListener('DOMContentLoaded', () => {
-            const urlParams = new URLSearchParams(window.location.search);
-            const tableId = urlParams.get('table_id');
-            const resId = urlParams.get('res_id');
+        window.filterMenu = function(categoryKey) {
+            activeCategoryFilter = categoryKey || 'all';
+            renderCategoryTabs(activeMenuItems);
+            renderMenuCards();
+        };
 
-            loadDynamicMenu(tableId, resId);
-
-            if (tableId) {
-                transformToDineInMenu(tableId, resId);
-            }
-
-            // Realtime listener on inventory table
-            activeSupabase
-                .channel('website-inventory-realtime')
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory' }, () => {
-                    console.log('🔄 Menu update from Supabase!');
-                    loadDynamicMenu(currentTableId, currentResId);
-                })
-                .subscribe();
-
-            // Initialize Reservation Form Defaults
-            const resDate = document.getElementById('res-date');
-            const resTime = document.getElementById('res-time');
-            const resEndTime = document.getElementById('res-end-time');
-
-            const now = new Date();
-            // IST YYYY-MM-DD
-            const istDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
-            if (resDate) {
-                resDate.min = istDateStr;
-                resDate.value = istDateStr;
-            }
-            if (resTime) {
-                resTime.value = "12:00";
-            }
-            if (resEndTime) {
-                resEndTime.value = "13:15";
-            }
-
-            checkRestaurantOpenStatus();
-            loadTablesIntoSelect().then(() => {
-                if (resDate && resDate.value) {
-                    fetchDateReservations(resDate.value);
-                }
-            });
-
-            // Realtime listener on table_reservations table
-            activeSupabase
-                .channel('website-reservations-realtime')
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'table_reservations' }, () => {
-                    console.log('🔄 Reservation update from Supabase!');
-                    const dateInput = document.getElementById('res-date');
-                    if (dateInput && dateInput.value) {
-                        fetchDateReservations(dateInput.value);
-                    }
-                })
-                .subscribe();
-
-            // Realtime listener on restaurants table for Open/Closed status
-            activeSupabase
-                .channel('website-restaurants-realtime')
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'restaurants' }, () => {
-                    console.log('🔄 Restaurant status update from Supabase!');
-                    checkRestaurantOpenStatus();
-                })
-                .subscribe();
-        });
-
-        // Category Filter
-        function filterMenu(category) {
-            const items = document.querySelectorAll('.menu-item');
-            const tabs = document.querySelectorAll('.menu-tab');
-            
-            tabs.forEach(tab => {
-                tab.classList.remove('bg-gold', 'text-black');
-                tab.classList.add('bg-cardBg', 'text-gray-300');
-            });
-            event?.target?.classList.remove('bg-cardBg', 'text-gray-300');
-            event?.target?.classList.add('bg-gold', 'text-black');
-
-            items.forEach(item => {
-                if (category === 'all' || item.classList.contains(category)) {
-                    item.style.display = 'flex';
-                } else {
-                    item.style.display = 'none';
-                }
-            });
-        }
-
-        // 2. Website ni Dine-In Ordering Menu ga marche function
+        // 4. Transform Page into Table QR Dine-In Ordering Mode
         function transformToDineInMenu(tableId, resId) {
             const navContainer = document.querySelector('nav');
             if (navContainer) {
                 navContainer.innerHTML = `
                     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between h-20">
-                        <span class="text-xl md:text-2xl font-serif font-bold text-gold">ROYAL SPICE — Table ${tableId}</span>
-                        <div class="bg-gold/20 text-gold px-3.5 py-1.5 rounded-full text-xs font-semibold border border-gold/40 flex items-center gap-2">
+                        <span id="dinein-nav-title" class="text-lg md:text-2xl font-serif font-bold text-gold truncate pr-3">ROYAL SPICE — Table</span>
+                        <div id="dinein-location-badge" class="bg-emerald-500/20 text-emerald-300 px-3.5 py-1.5 rounded-full text-xs font-semibold border border-emerald-500/40 flex items-center gap-2 shrink-0">
                             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                            <span>🍽️ Table ${tableId} Dine-In</span>
+                            <span>🍽️ Dine-In</span>
                         </div>
                     </div>
                 `;
@@ -521,47 +645,164 @@
             const heroSection = document.getElementById('home');
             const aboutSection = document.getElementById('about');
             const reservationSection = document.getElementById('reservation');
+            const menuSection = document.getElementById('menu');
 
             if (heroSection) heroSection.style.display = 'none';
             if (aboutSection) aboutSection.style.display = 'none';
             if (reservationSection) reservationSection.style.display = 'none';
+            if (menuSection) menuSection.classList.add('pt-28');
 
-            // Add bottom live cart bar
             if (!document.getElementById('live-cart-bar')) {
                 const cartBar = document.createElement('div');
-                cartBar.id = "live-cart-bar";
-                cartBar.className = "fixed bottom-0 left-0 w-full bg-black/95 border-t border-gold/40 p-4 z-50 flex items-center justify-between max-w-4xl mx-auto rounded-t-2xl shadow-2xl backdrop-blur-md";
-                cartBar.style.left = "50%";
-                cartBar.style.transform = "translateX(-50%)";
+                cartBar.id = 'live-cart-bar';
+                cartBar.className = 'fixed bottom-0 w-full bg-black/95 border-t border-gold/40 p-4 z-50 flex items-center justify-between gap-3 max-w-4xl mx-auto rounded-t-2xl shadow-2xl backdrop-blur-md';
+                cartBar.style.left = '50%';
+                cartBar.style.transform = 'translateX(-50%)';
                 cartBar.innerHTML = `
-                    <div class="flex items-center space-x-3">
-                        <i class="fa-solid fa-basket-shopping text-gold text-2xl"></i>
-                        <div>
-                            <p class="text-white text-sm font-semibold">Table ${tableId} Order</p>
-                            <p class="text-gray-400 text-xs" id="cart-item-count">0 items selected</p>
+                    <div onclick="openCartDrawer()" class="flex items-center space-x-3 cursor-pointer min-w-0">
+                        <div class="relative">
+                            <i class="fa-solid fa-basket-shopping text-gold text-2xl"></i>
+                            <span id="cart-badge-count" class="hidden absolute -top-2 -right-2 bg-gold text-black text-[10px] font-black w-5 h-5 rounded-full flex items-center justify-center">0</span>
+                        </div>
+                        <div class="min-w-0">
+                            <p id="cart-bar-table-title" class="text-white text-sm font-semibold truncate">Table Order</p>
+                            <p class="text-gray-300 text-xs" id="cart-item-count">0 items • ₹0.00</p>
                         </div>
                     </div>
-                    <button id="btn-send-order" onclick="placeOrder('${tableId}', '${resId}')" class="px-6 py-3 bg-gold text-black font-bold uppercase tracking-wider rounded-xl hover:bg-gold-light transition-all shadow-lg cursor-pointer flex items-center gap-2">
-                        <i class="fa-solid fa-bell-concierge"></i> Send Order to Counter
-                    </button>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button type="button" onclick="openCartDrawer()" class="px-4 py-3 bg-white/10 hover:bg-white/20 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer">
+                            View Cart
+                        </button>
+                        <button id="btn-send-order" onclick="placeOrder('${escapeHtml(tableId)}', '${escapeHtml(resId)}')" class="px-5 py-3 bg-gold text-black font-bold text-xs sm:text-sm uppercase tracking-wider rounded-xl hover:bg-gold-light transition-all shadow-lg cursor-pointer flex items-center gap-2">
+                            <i class="fa-solid fa-bell-concierge"></i> Send Order
+                        </button>
+                    </div>
                 `;
                 document.body.appendChild(cartBar);
             }
+
+            updateTableDisplayLabels();
         }
 
-        // Mobile-friendly toast notifications
+        // 5. Cart Management (+ / - / Remove / Drawer)
+        function updateCartSummaryUI() {
+            const totalQty = cart.reduce((sum, item) => sum + item.qty, 0);
+            const totalAmt = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
+
+            const counter = document.getElementById('cart-item-count');
+            const badge = document.getElementById('cart-badge-count');
+            const drawerTotal = document.getElementById('cart-drawer-total');
+
+            if (counter) {
+                counter.innerText = `${totalQty} item${totalQty === 1 ? '' : 's'} • ₹${totalAmt.toFixed(2)}`;
+            }
+            if (badge) {
+                badge.innerText = String(totalQty);
+                badge.classList.toggle('hidden', totalQty === 0);
+            }
+            if (drawerTotal) {
+                drawerTotal.innerText = `₹${totalAmt.toFixed(2)}`;
+            }
+
+            renderMenuCards();
+            renderCartDrawerItems();
+        }
+
+        function renderCartDrawerItems() {
+            const container = document.getElementById('cart-drawer-items');
+            if (!container) return;
+
+            if (cart.length === 0) {
+                container.innerHTML = `
+                    <div class="text-center py-14 text-gray-400">
+                        <div class="text-4xl mb-2">🛒</div>
+                        <p class="text-sm font-semibold text-white">Your cart is empty</p>
+                        <p class="text-xs text-gray-400 mt-1">Add dishes from the menu to send your order.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = cart.map(item => `
+                <div class="flex items-center justify-between gap-3 bg-black/60 border border-white/10 rounded-xl p-3.5">
+                    <div class="min-w-0 flex-1">
+                        <h4 class="text-sm font-bold text-white truncate">${escapeHtml(item.name)}</h4>
+                        <p class="text-xs text-gray-400 mt-0.5">₹${item.price.toFixed(2)} x ${item.qty} = <span class="text-gold font-bold">₹${(item.price * item.qty).toFixed(2)}</span></p>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button onclick="changeQty('${escapeHtml(item.id)}', -1)" class="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer">-</button>
+                        <span class="w-6 text-center text-xs font-bold text-white">${item.qty}</span>
+                        <button onclick="changeQty('${escapeHtml(item.id)}', 1)" class="w-7 h-7 rounded-lg bg-gold hover:bg-gold-light text-black font-bold text-xs cursor-pointer">+</button>
+                        <button onclick="removeFromCart('${escapeHtml(item.id)}')" class="ml-1 w-7 h-7 rounded-lg bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 text-xs cursor-pointer" title="Remove">
+                            <i class="fa-solid fa-trash"></i>
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        window.openCartDrawer = function() {
+            renderCartDrawerItems();
+            const drawer = document.getElementById('cart-drawer');
+            if (drawer) drawer.classList.remove('hidden');
+        };
+
+        window.closeCartDrawer = function() {
+            const drawer = document.getElementById('cart-drawer');
+            if (drawer) drawer.classList.add('hidden');
+        };
+
+        window.addToCart = function(itemId) {
+            const item = activeMenuItems.find(i => String(i.item_id || i.id) === String(itemId));
+            if (!item) return;
+
+            const existing = cart.find(c => String(c.id) === String(itemId));
+            if (existing) {
+                existing.qty += 1;
+            } else {
+                cart.push({
+                    id: item.item_id || item.id,
+                    item_id: item.item_id || item.id,
+                    name: item.name,
+                    price: Number(item.price) || 0,
+                    category: item.category || 'General',
+                    qty: 1
+                });
+            }
+
+            updateCartSummaryUI();
+            showToast(`${item.name} added to cart!`, 'info');
+        };
+
+        window.changeQty = function(itemId, delta) {
+            const idx = cart.findIndex(c => String(c.id) === String(itemId));
+            if (idx === -1) return;
+
+            cart[idx].qty += delta;
+            if (cart[idx].qty <= 0) {
+                cart.splice(idx, 1);
+            }
+            updateCartSummaryUI();
+        };
+
+        window.removeFromCart = function(itemId) {
+            cart = cart.filter(c => String(c.id) !== String(itemId));
+            updateCartSummaryUI();
+        };
+
+        // Toast notifications
         function showToast(message, type = 'info') {
             let toast = document.getElementById('mobile-toast');
             if (!toast) {
                 toast = document.createElement('div');
                 toast.id = 'mobile-toast';
-                toast.className = 'fixed top-5 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-full text-sm font-semibold shadow-2xl transition-all duration-300 pointer-events-none transform -translate-y-10 opacity-0 flex items-center gap-2';
+                toast.className = 'fixed top-5 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-full text-sm font-semibold shadow-2xl transition-all duration-300 pointer-events-none flex items-center gap-2';
                 document.body.appendChild(toast);
             }
-            toast.className = `fixed top-5 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-full text-sm font-semibold shadow-2xl transition-all duration-300 pointer-events-none flex items-center gap-2 ${
+            toast.className = `fixed top-5 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-2xl max-w-[90vw] w-max text-center text-sm font-semibold shadow-2xl transition-all duration-300 pointer-events-none flex items-center gap-2 ${
                 type === 'success' ? 'bg-emerald-600 text-white' : type === 'error' ? 'bg-rose-600 text-white' : 'bg-gold text-black'
             }`;
-            toast.innerHTML = (type === 'success' ? '✓ ' : type === 'error' ? '✕ ' : '🛒 ') + message;
+            toast.textContent = (type === 'success' ? '✓ ' : type === 'error' ? '✕ ' : '🛒 ') + message;
             toast.style.transform = 'translate(-50%, 0)';
             toast.style.opacity = '1';
             clearTimeout(window.__toastTimer);
@@ -571,103 +812,116 @@
             }, 2500);
         }
 
-        let cart = [];
-        function addToCart(name, price, tableId) {
-            cart.push({ name, price: Number(price) || 250 });
-            const counter = document.getElementById('cart-item-count');
-            if (counter) {
-                counter.innerText = `${cart.length} items in cart`;
-            }
-            showToast(`${name} added to cart!`, 'info');
-        }
-
-        // 3. Place Order to Cashier (Directly into restaurant_orders table with Pending status)
-        async function placeOrder(tableId, resId) {
+        // 6. Place Order directly into Supabase restaurant_orders table
+        window.placeOrder = async function(tableId, resId) {
             if (cart.length === 0) {
-                showToast('Cart lo em items levu! Please add some items.', 'error');
+                showToast('Please add at least one item to your cart.', 'error');
                 return;
             }
 
-            const total = cart.reduce((sum, item) => sum + (Number(item.price) || 0), 0);
-            const btn = document.getElementById('btn-send-order') || event?.currentTarget;
-            if (btn) {
-                btn.disabled = true;
-                btn.innerText = 'Sending Order to Counter...';
+            const total = cart.reduce((sum, item) => sum + (Number(item.price) * Number(item.qty)), 0);
+            const sendBtn = document.getElementById('btn-send-order');
+            const drawerBtn = document.getElementById('drawer-send-btn');
+            if (sendBtn) { sendBtn.disabled = true; sendBtn.innerText = 'Sending...'; }
+            if (drawerBtn) { drawerBtn.disabled = true; drawerBtn.innerText = 'Sending Order...'; }
+
+            const targetRes = resId || currentResId || DEFAULT_RESTAURANT_ID;
+            const targetTable = tableId || currentTableId;
+            const labelName = currentTableName || `Table ${targetTable}`;
+            const customerName = document.getElementById('order-customer-name')?.value.trim() || null;
+            const customerPhone = document.getElementById('order-customer-phone')?.value.trim() || null;
+
+            const baseOrderPayload = {
+                restaurant_id: targetRes,
+                table_id: targetTable,
+                table_name: labelName,
+                order_type: 'Dine-In',
+                items: cart.map(i => ({
+                    id: i.item_id || i.id,
+                    item_id: i.item_id || i.id,
+                    name: i.name,
+                    price: Number(i.price) || 0,
+                    qty: Number(i.qty) || 1,
+                    category: i.category || 'General',
+                    kot_printed: 0
+                })),
+                total_amount: Math.round(total * 100) / 100,
+                status: 'Pending'
+            };
+
+            const fullOrderPayload = (customerName || customerPhone)
+                ? { ...baseOrderPayload, customer_name: customerName, customer_phone: customerPhone }
+                : baseOrderPayload;
+
+            let { error } = await activeSupabase.from('restaurant_orders').insert([fullOrderPayload]);
+
+            // Fallback if existing Supabase table doesn't have customer_name / customer_phone columns yet
+            if (error && /customer_name|customer_phone|schema cache/i.test(error.message || '')) {
+                const retryRes = await activeSupabase.from('restaurant_orders').insert([baseOrderPayload]);
+                error = retryRes.error;
             }
 
-            const targetRes = resId || currentResId || 'D360-RJY-1997';
-
-            const { error } = await activeSupabase.from('restaurant_orders').insert([{
-                restaurant_id: targetRes,
-                table_id: tableId,
-                table_name: `Table ${tableId}`,
-                order_type: 'Dine-In',
-                items: cart.map(i => ({ name: i.name, price: Number(i.price) || 250, qty: Number(i.qty) || 1, kot_printed: 0 })),
-                total_amount: total,
-                status: 'Pending'
-            }]);
-
-            if (btn) {
-                btn.disabled = false;
-                btn.innerHTML = '<i class="fa-solid fa-bell-concierge"></i> Send Order to Counter';
+            if (sendBtn) {
+                sendBtn.disabled = false;
+                sendBtn.innerHTML = '<i class="fa-solid fa-bell-concierge"></i> Send Order';
+            }
+            if (drawerBtn) {
+                drawerBtn.disabled = false;
+                drawerBtn.innerHTML = '<i class="fa-solid fa-bell-concierge"></i> Send Order to Counter';
             }
 
             if (error) {
                 showToast('Order placement failed: ' + error.message, 'error');
-            } else {
-                showToast('🎉 Order Sent to Cashier!', 'success');
-                cart = [];
-                const counter = document.getElementById('cart-item-count');
-                if (counter) {
-                    counter.innerText = `0 items selected`;
-                }
-
-                // Show friendly success confirmation overlay
-                const modal = document.createElement('div');
-                modal.className = 'fixed inset-0 z-[10000] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4';
-                modal.innerHTML = `
-                    <div class="bg-cardBg border border-gold/40 rounded-3xl p-6 max-w-sm w-full text-center shadow-2xl animate-bounce-once">
-                        <div class="w-16 h-16 rounded-full bg-amber-500/20 text-amber-400 text-3xl flex items-center justify-center mx-auto mb-4 border border-amber-500/40">
-                            📝
-                        </div>
-                        <h3 class="text-2xl font-serif font-bold text-gold mb-2">Order Received at Counter!</h3>
-                        <p class="text-gray-300 text-sm mb-4 leading-relaxed">
-                            Your order has been sent to the cashier for verification. Once approved, it will be sent to the kitchen!
-                        </p>
-                        <div class="p-3 bg-white/5 rounded-xl border border-white/10 text-xs text-amber-300 mb-5 flex items-center justify-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-                            <span>Awaiting Cashier KOT Approval</span>
-                        </div>
-                        <button onclick="this.closest('.fixed').remove()" class="w-full py-3 bg-gold text-black font-bold uppercase tracking-wider rounded-xl hover:bg-gold-light transition-all cursor-pointer">
-                            Order More Items
-                        </button>
-                    </div>
-                `;
-                document.body.appendChild(modal);
+                return;
             }
-        }
 
-        // 4. Utility Functions for Time & Interval Checks
+            closeCartDrawer();
+            showToast('🎉 Order Sent to Cashier!', 'success');
+            cart = [];
+            updateCartSummaryUI();
+
+            const modal = document.createElement('div');
+            modal.className = 'fixed inset-0 z-[10000] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4';
+            modal.innerHTML = `
+                <div class="bg-cardBg border border-gold/40 rounded-3xl p-6 max-w-sm w-full text-center shadow-2xl">
+                    <div class="w-16 h-16 rounded-full bg-amber-500/20 text-amber-400 text-3xl flex items-center justify-center mx-auto mb-4 border border-amber-500/40">
+                        📝
+                    </div>
+                    <h3 class="text-2xl font-serif font-bold text-gold mb-2">Order Received at Counter!</h3>
+                    <p class="text-gray-300 text-sm mb-4 leading-relaxed">
+                        Your order for <strong>${escapeHtml(labelName)}</strong> has been sent to the cashier. Once approved, it goes straight to the kitchen!
+                    </p>
+                    <div class="p-3 bg-white/5 rounded-xl border border-white/10 text-xs text-amber-300 mb-5 flex items-center justify-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                        <span>Awaiting Cashier KOT Approval</span>
+                    </div>
+                    <button onclick="this.closest('.fixed').remove()" class="w-full py-3 bg-gold text-black font-bold uppercase tracking-wider rounded-xl hover:bg-gold-light transition-all cursor-pointer">
+                        Order More Items
+                    </button>
+                </div>
+            `;
+            document.body.appendChild(modal);
+        };
+
+        // 7. Utility Functions for Time & Interval Checks
         function formatTime12(timeStr) {
             if (!timeStr) return '';
             const [hStr, mStr] = timeStr.split(':');
             let h = parseInt(hStr, 10);
             const ampm = h >= 12 ? 'PM' : 'AM';
-            h = h % 12;
-            if (h === 0) h = 12;
+            h = h % 12 || 12;
             return `${String(h).padStart(2, '0')}:${mStr ? mStr.slice(0, 2) : '00'} ${ampm}`;
         }
 
         function addMinutesToTime(timeStr, minsToAdd) {
             if (!timeStr) return '';
             const [hStr, mStr] = timeStr.split(':');
-            let totalMins = parseInt(hStr, 10) * 60 + parseInt(mStr, 10) + minsToAdd;
+            const totalMins = parseInt(hStr, 10) * 60 + parseInt(mStr, 10) + minsToAdd;
             const newH = Math.floor(totalMins / 60) % 24;
             const newM = totalMins % 60;
             return `${String(newH).padStart(2, '0')}:${String(newM).padStart(2, '0')}`;
         }
 
-        // Mathematical interval overlap check: startA < endB && endA > startB
         function isTimeOverlapping(startA, endA, startB, endB) {
             const sA = (startA || '').slice(0, 5);
             const eA = (endA || addMinutesToTime(sA, 75)).slice(0, 5);
@@ -680,41 +934,34 @@
             const startInput = document.getElementById('res-time');
             const endInput = document.getElementById('res-end-time');
             if (!startInput || !endInput) return;
-            if (!startInput.value) {
-                startInput.value = '12:00';
-            }
+            if (!startInput.value) startInput.value = '12:00';
             endInput.value = addMinutesToTime(startInput.value, mins);
             handleTimeChange();
         };
 
-        // 5. Open / Closed Status Checker
+        // 8. Open / Closed Status Checker strictly for currentResId
         async function checkRestaurantOpenStatus() {
             const statusBadge = document.getElementById('restaurant-status-badge');
             const statusBanner = document.getElementById('res-status-banner');
 
-            // Current IST Time calculation
             const now = new Date();
             const istTimeStr = now.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour12: false, hour: '2-digit', minute: '2-digit' });
             const [currHour, currMin] = istTimeStr.split(':').map(Number);
             const currTotalMins = currHour * 60 + currMin;
-
-            // Operational Hours: 11:00 AM (660m) - 11:30 PM (1410m)
             const isOpenHours = currTotalMins >= 660 && currTotalMins <= 1410;
 
             let isStoreActive = true;
+            let brandName = currentRestaurantProfile?.name || 'Our Restaurant';
             try {
-                let query = activeSupabase
+                const { data } = await activeSupabase
                     .from('restaurants')
-                    .select('restaurant_id, is_active');
+                    .select('restaurant_id, name, is_active')
+                    .eq('restaurant_id', currentResId)
+                    .maybeSingle();
 
-                if (currentResId) {
-                    query = query.eq('restaurant_id', currentResId);
-                }
-                const { data } = await query.limit(1).maybeSingle();
                 if (data) {
-                    if (data.is_active === false) {
-                        isStoreActive = false;
-                    }
+                    if (data.is_active === false) isStoreActive = false;
+                    if (data.name) brandName = data.name;
                 }
             } catch (err) {
                 console.warn('Restaurant status check fallback:', err);
@@ -728,7 +975,7 @@
                     statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>🟢 Open Now (11:00 AM - 11:30 PM)</span>`;
                 } else {
                     statusBadge.className = 'hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border border-rose-500/50 bg-rose-950/40 text-rose-400';
-                    statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>🔴 Currently Closed (Opens 11:00 AM)</span>`;
+                    statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>🔴 Currently Closed</span>`;
                 }
             }
 
@@ -738,7 +985,7 @@
                     statusBanner.innerHTML = `
                         <span class="text-xl">🟢</span>
                         <div>
-                            <strong class="font-bold text-white block">Royal Spice is Open Now!</strong>
+                            <strong class="font-bold text-white block">${escapeHtml(brandName)} is Open Now!</strong>
                             <span>Dine-in service is live (11:00 AM – 11:30 PM). Book your table in advance below with guaranteed time slots.</span>
                         </div>
                     `;
@@ -747,51 +994,47 @@
                     statusBanner.innerHTML = `
                         <span class="text-xl">🔴</span>
                         <div>
-                            <strong class="font-bold text-amber-300 block">Restaurant is Currently Closed for Walk-ins</strong>
-                            <span>Dine-in opens at 11:00 AM IST. You can reserve your table for upcoming operating hours (11:00 AM – 11:30 PM)!</span>
+                            <strong class="font-bold text-amber-300 block">${escapeHtml(brandName)} is Currently Closed for Walk-ins</strong>
+                            <span>Dine-in operates 11:00 AM – 11:30 PM IST. You can still reserve your table for upcoming hours!</span>
                         </div>
                     `;
                 }
             }
         }
 
-        // 6. Dynamic Table Loader
+        // 9. Dynamic Table Loader strictly scoped to currentResId
         async function loadTablesIntoSelect() {
             const tableSelect = document.getElementById('res-table');
             if (!tableSelect) return;
 
             try {
-                const targetRes = currentResId || 'D360-RJY-1997';
                 const { data, error } = await activeSupabase
                     .from('restaurant_tables')
                     .select('*')
-                    .or(`restaurant_id.eq.${targetRes},restaurant_id.eq.D360-KAT-8315`)
+                    .eq('restaurant_id', currentResId)
+                    .eq('is_active', true)
                     .order('created_at', { ascending: true });
 
                 if (!error && data && data.length > 0) {
-                    tableSelect.innerHTML = data.map(t => `
-                        <option value="${t.table_name || ('Table ' + t.id)}">
-                            ${t.table_name || ('Table ' + t.id)} (${t.seating_capacity || 4}-Seater ${t.section ? '• ' + t.section : ''})
-                        </option>
-                    `).join('');
+                    const sorted = [...data].sort((a, b) =>
+                        (a.table_name || '').localeCompare(b.table_name || '', undefined, { numeric: true })
+                    );
+                    tableSelect.innerHTML = sorted.map(t => {
+                        const tName = t.table_name || `Table ${t.id}`;
+                        const cap = t.seating_capacity || 4;
+                        const sec = t.section ? ` • ${t.section}` : '';
+                        return `<option value="${escapeHtml(tName)}">${escapeHtml(tName)} (${cap}-Seater${escapeHtml(sec)})</option>`;
+                    }).join('');
                     return;
                 }
             } catch (err) {
                 console.warn('Error loading dynamic tables:', err);
             }
 
-            tableSelect.innerHTML = `
-                <option value="Table 1">Table 1 (4-Seater • Main Dining)</option>
-                <option value="Table 2">Table 2 (6-Seater Family • AC Hall)</option>
-                <option value="Table 3">Table 3 (4-Seater • Main Dining)</option>
-                <option value="Table 4">Table 4 (4-Seater • Outdoor)</option>
-                <option value="Table 5">Table 5 (8-Seater • VIP Section)</option>
-            `;
+            tableSelect.innerHTML = `<option value="">No tables configured yet</option>`;
         }
 
-        // 7. Live Booked Slots Engine & Overlap Validation
-        let activeReservationsForDate = [];
-
+        // 10. Live Booked Slots Engine & Overlap Validation strictly scoped to currentResId
         async function fetchDateReservations(dateStr) {
             const countLabel = document.getElementById('booked-slots-count');
             if (countLabel) countLabel.innerText = 'Checking bookings...';
@@ -800,14 +1043,11 @@
                 const { data, error } = await activeSupabase
                     .from('table_reservations')
                     .select('*')
+                    .eq('restaurant_id', currentResId)
                     .eq('booking_date', dateStr)
                     .neq('status', 'Cancelled');
 
-                if (!error && data) {
-                    activeReservationsForDate = data;
-                } else {
-                    activeReservationsForDate = [];
-                }
+                activeReservationsForDate = (!error && data) ? data : [];
             } catch (err) {
                 console.warn('Error fetching reservations:', err);
                 activeReservationsForDate = [];
@@ -827,6 +1067,12 @@
             const selectedTable = tableSelect.value;
             const selectedDate = dateInput.value;
 
+            if (!selectedTable) {
+                if (countLabel) countLabel.innerText = 'No tables available';
+                listEl.innerHTML = `<div class="p-2.5 rounded-lg bg-amber-950/30 border border-amber-500/30 text-amber-200">Add tables in POS Table Manager to enable online reservations.</div>`;
+                return;
+            }
+
             const cleanSelected = selectedTable.toLowerCase().replace(/[^a-z0-9]/g, '');
             const tableBookings = activeReservationsForDate.filter(b => {
                 const cleanB = (b.table_id || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -834,8 +1080,8 @@
             });
 
             if (countLabel) {
-                countLabel.innerText = tableBookings.length > 0 
-                    ? `${tableBookings.length} booking(s) on ${selectedDate}` 
+                countLabel.innerText = tableBookings.length > 0
+                    ? `${tableBookings.length} booking(s) on ${selectedDate}`
                     : `All slots available on ${selectedDate}`;
             }
 
@@ -843,7 +1089,7 @@
                 listEl.innerHTML = `
                     <div class="p-2.5 rounded-lg bg-emerald-950/30 border border-emerald-500/30 text-emerald-300 flex items-center gap-2">
                         <span>✅</span>
-                        <span>All time slots are completely open for <strong>${selectedTable}</strong> on this date!</span>
+                        <span>All time slots are completely open for <strong>${escapeHtml(selectedTable)}</strong> on this date!</span>
                     </div>
                 `;
                 return;
@@ -851,14 +1097,13 @@
 
             const slotsHtml = tableBookings.map(b => {
                 const s12 = formatTime12(b.start_time);
-                const eTime = b.end_time || addMinutesToTime(b.start_time, 75);
-                const e12 = formatTime12(eTime);
+                const e12 = formatTime12(b.end_time || addMinutesToTime(b.start_time, 75));
                 return `
                     <div class="p-2.5 rounded-lg bg-red-950/40 border border-red-500/40 text-red-200 flex items-center justify-between">
                         <div class="flex items-center gap-2">
                             <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
                             <span class="font-bold text-white">${s12} – ${e12}</span>
-                            <span class="text-[11px] text-gray-400">(${b.customer_name ? 'Reserved: ' + b.customer_name : 'Booked'})</span>
+                            <span class="text-[11px] text-gray-400">(${b.customer_name ? 'Reserved: ' + escapeHtml(b.customer_name) : 'Booked'})</span>
                         </div>
                         <span class="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-red-900/60 text-red-300 border border-red-700/50">
                             Slot Reserved
@@ -867,18 +1112,7 @@
                 `;
             }).join('');
 
-            const firstBooking = tableBookings[0];
-            const firstStart = formatTime12(firstBooking.start_time);
-            const lastBooking = tableBookings[tableBookings.length - 1];
-            const lastEnd = formatTime12(lastBooking.end_time || addMinutesToTime(lastBooking.start_time, 75));
-
-            listEl.innerHTML = `
-                ${slotsHtml}
-                <div class="p-2.5 rounded-lg bg-amber-950/20 border border-amber-500/30 text-amber-200 text-[11px] flex items-center gap-1.5 mt-2">
-                    <span>💡</span>
-                    <span>Available Windows: You can book before <strong>${firstStart}</strong> (e.g. 09:00 - 10:00), after <strong>${lastEnd}</strong>, or in-between gaps!</span>
-                </div>
-            `;
+            listEl.innerHTML = slotsHtml;
         }
 
         window.handleDateOrTableChange = function() {
@@ -905,9 +1139,9 @@
                 endInput.value = endTime;
             }
 
-            if (!startTime || !endTime) {
+            if (!startTime || !endTime || !tableSelect.value) {
                 alertBox.classList.add('hidden');
-                submitBtn.disabled = false;
+                submitBtn.disabled = !tableSelect.value;
                 return;
             }
 
@@ -938,11 +1172,8 @@
                     <div class="flex items-start gap-2">
                         <span class="text-base">❌</span>
                         <div>
-                            <strong class="text-red-300 block mb-0.5">Time Range Conflict on ${selectedTable}!</strong>
+                            <strong class="text-red-300 block mb-0.5">Time Range Conflict on ${escapeHtml(selectedTable)}!</strong>
                             <span>This table is already reserved between <strong>${conflictStart} – ${conflictEnd}</strong>.</span>
-                            <div class="mt-1 text-amber-300 text-[11px]">
-                                👉 You can book before <strong>${conflictStart}</strong>, after <strong>${conflictEnd}</strong>, or choose a different table above!
-                            </div>
                         </div>
                     </div>
                 `;
@@ -953,7 +1184,7 @@
                 alertBox.innerHTML = `
                     <div class="flex items-center gap-2">
                         <span class="text-base">✅</span>
-                        <span><strong>${formatTime12(startTime)} to ${formatTime12(endTime)}</strong> is available for <strong>${selectedTable}</strong>! No overlapping reservations.</span>
+                        <span><strong>${formatTime12(startTime)} to ${formatTime12(endTime)}</strong> is available for <strong>${escapeHtml(selectedTable)}</strong>!</span>
                     </div>
                 `;
                 alertBox.classList.remove('hidden');
@@ -961,10 +1192,10 @@
             }
         };
 
-        // 8. Table Reservation Submission Handler
+        // 11. Table Reservation Submission strictly scoped to currentResId
         window.handleReservation = async function(event) {
             event.preventDefault();
-            
+
             const name = document.getElementById('res-name').value.trim();
             const phone = document.getElementById('res-phone').value.trim();
             const bookingDate = document.getElementById('res-date').value;
@@ -974,12 +1205,12 @@
             const submitBtn = document.getElementById('res-submit-btn');
 
             if (!name || !phone || !bookingDate || !startTime || !endTime || !tableId) {
-                alert("Please fill in all reservation fields.");
+                alert('Please fill in all reservation fields.');
                 return;
             }
 
             if (endTime <= startTime) {
-                alert("End time must be after Start time.");
+                alert('End time must be after Start time.');
                 return;
             }
 
@@ -988,11 +1219,11 @@
                 submitBtn.innerText = 'Verifying Slot Availability...';
             }
 
-            // Fresh database conflict check to prevent race condition
             try {
                 const { data: latestBookings, error: checkErr } = await activeSupabase
                     .from('table_reservations')
                     .select('*')
+                    .eq('restaurant_id', currentResId)
                     .eq('booking_date', bookingDate)
                     .neq('status', 'Cancelled');
 
@@ -1006,7 +1237,7 @@
                     });
 
                     if (hasConflict) {
-                        alert(`❌ Conflict: ${tableId} was just reserved for this time range. Please choose another slot before or after, or pick another table!`);
+                        alert(`❌ Conflict: ${tableId} was just reserved for this time range. Please pick another slot or table.`);
                         if (submitBtn) {
                             submitBtn.disabled = false;
                             submitBtn.innerText = 'Confirm Reservation';
@@ -1019,16 +1250,12 @@
                 console.warn('Double check error:', err);
             }
 
-            if (submitBtn) {
-                submitBtn.innerText = 'Saving Reservation...';
-            }
-
-            const targetRes = currentResId || 'D360-RJY-1997';
+            if (submitBtn) submitBtn.innerText = 'Saving Reservation...';
 
             const { error } = await activeSupabase
                 .from('table_reservations')
                 .insert([{
-                    restaurant_id: targetRes,
+                    restaurant_id: currentResId,
                     customer_name: name,
                     phone: phone,
                     table_id: tableId,
@@ -1044,28 +1271,102 @@
             }
 
             if (error) {
-                console.error('Reservation Error:', error.message);
                 alert('Reservation failed: ' + error.message);
-            } else {
-                const cleanPhone = phone.replace(/\D/g, '');
-                const timeRangeFormatted = `${formatTime12(startTime)} - ${formatTime12(endTime)}`;
-                const whatsappMessage = `Hello *${name}*, your table reservation at *Royal Spice* is confirmed!%0A%0A*Table:* ${tableId}%0A*Date:* ${bookingDate}%0A*Time Range:* ${timeRangeFormatted}%0A%0AThank you for booking with us!`;
-                const whatsappUrl = `https://wa.me/91${cleanPhone}?text=${whatsappMessage}`;
-                window.open(whatsappUrl, '_blank');
-
-                alert(`🎉 Table Successfully Reserved for ${name}!\nTable: ${tableId}\nTime: ${timeRangeFormatted}\nConfirmation sent to WhatsApp.`);
-                document.getElementById('reservation-form').reset();
-
-                // Re-apply today's date & default times
-                const now = new Date();
-                const istDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
-                document.getElementById('res-date').value = istDateStr;
-                document.getElementById('res-time').value = "12:00";
-                document.getElementById('res-end-time').value = "13:15";
-
-                fetchDateReservations(bookingDate);
+                return;
             }
+
+            const brandName = currentRestaurantProfile?.name || 'Royal Spice';
+            const cleanPhone = phone.replace(/\D/g, '');
+            const timeRangeFormatted = `${formatTime12(startTime)} - ${formatTime12(endTime)}`;
+            const whatsappMessage = `Hello *${name}*, your table reservation at *${brandName}* is confirmed!%0A%0A*Table:* ${tableId}%0A*Date:* ${bookingDate}%0A*Time Range:* ${timeRangeFormatted}%0A%0AThank you for booking with us!`;
+            const whatsappUrl = `https://wa.me/91${cleanPhone}?text=${whatsappMessage}`;
+            window.open(whatsappUrl, '_blank');
+
+            alert(`🎉 Table Successfully Reserved for ${name}!\nTable: ${tableId}\nTime: ${timeRangeFormatted}`);
+            document.getElementById('reservation-form').reset();
+
+            const istDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+            document.getElementById('res-date').value = istDateStr;
+            document.getElementById('res-time').value = '12:00';
+            document.getElementById('res-end-time').value = '13:15';
+
+            fetchDateReservations(bookingDate);
         };
+
+        // 12. Page Initialization & Scoped Realtime Subscriptions
+        window.addEventListener('DOMContentLoaded', async () => {
+            const urlParams = new URLSearchParams(window.location.search);
+            currentTableId = urlParams.get('table_id') || null;
+            currentResId = urlParams.get('res_id') || DEFAULT_RESTAURANT_ID;
+
+            await loadRestaurantProfile();
+
+            if (currentTableId) {
+                transformToDineInMenu(currentTableId, currentResId);
+                await loadTableInfo(currentTableId);
+            }
+
+            await loadDynamicMenu(currentTableId, currentResId);
+
+            const resDate = document.getElementById('res-date');
+            const resTime = document.getElementById('res-time');
+            const resEndTime = document.getElementById('res-end-time');
+            const istDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+
+            if (resDate) {
+                resDate.min = istDateStr;
+                resDate.value = istDateStr;
+            }
+            if (resTime) resTime.value = '12:00';
+            if (resEndTime) resEndTime.value = '13:15';
+
+            await checkRestaurantOpenStatus();
+            await loadTablesIntoSelect();
+            if (resDate && resDate.value) {
+                await fetchDateReservations(resDate.value);
+            }
+
+            // Scoped Realtime listeners (strictly for currentResId)
+            activeSupabase
+                .channel(`website-inventory-${currentResId}`)
+                .on('postgres_changes', {
+                    event: '*',
+                    schema: 'public',
+                    table: 'inventory',
+                    filter: `restaurant_id=eq.${currentResId}`
+                }, () => {
+                    loadDynamicMenu(currentTableId, currentResId);
+                })
+                .subscribe();
+
+            activeSupabase
+                .channel(`website-reservations-${currentResId}`)
+                .on('postgres_changes', {
+                    event: '*',
+                    schema: 'public',
+                    table: 'table_reservations',
+                    filter: `restaurant_id=eq.${currentResId}`
+                }, () => {
+                    const dateInput = document.getElementById('res-date');
+                    if (dateInput && dateInput.value) {
+                        fetchDateReservations(dateInput.value);
+                    }
+                })
+                .subscribe();
+
+            activeSupabase
+                .channel(`website-restaurant-${currentResId}`)
+                .on('postgres_changes', {
+                    event: '*',
+                    schema: 'public',
+                    table: 'restaurants',
+                    filter: `restaurant_id=eq.${currentResId}`
+                }, () => {
+                    loadRestaurantProfile();
+                    checkRestaurantOpenStatus();
+                })
+                .subscribe();
+        });
     </script>
 </body>
 </html>

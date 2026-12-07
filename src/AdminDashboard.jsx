@@ -4,7 +4,8 @@ import { formatDisplayTicketNumber } from './utils/ticketSequence';
 
 const ipcRenderer = typeof window !== 'undefined' && window.require ? window.require('electron').ipcRenderer : null;
 
-export default function AdminDashboard({ onNavigate, currentUser }) {
+export default function AdminDashboard({ onNavigate, currentUser, restaurantId: propRestaurantId }) {
+    const effectiveRestaurantId = propRestaurantId || localStorage.getItem('dine360_restaurant_id') || '';
     const [metrics, setMetrics] = useState(null);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
@@ -21,12 +22,12 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
 
     // ─── Fetch Store Open/Closed Status ────────────────────────────────────────
     const fetchStoreStatus = useCallback(async () => {
+        if (!effectiveRestaurantId) return;
         try {
-            const resId = localStorage.getItem('dine360_restaurant_id') || 'D360-RJY-1997';
             const { data, error } = await supabase
                 .from('restaurants')
                 .select('is_active')
-                .eq('restaurant_id', resId)
+                .eq('restaurant_id', effectiveRestaurantId)
                 .maybeSingle();
             if (!error && data) {
                 if (typeof data.is_active === 'boolean') {
@@ -36,18 +37,18 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
         } catch (err) {
             console.error('Error fetching store status:', err);
         }
-    }, []);
+    }, [effectiveRestaurantId]);
 
     // ─── Toggle Store Open/Closed Online ────────────────────────────────────────
     const handleToggleStoreStatus = async () => {
+        if (!effectiveRestaurantId) return;
         setIsTogglingStore(true);
         try {
-            const resId = localStorage.getItem('dine360_restaurant_id') || 'D360-RJY-1997';
             const nextState = !isStoreOpen;
             const { error } = await supabase
                 .from('restaurants')
                 .update({ is_active: nextState, updated_at: new Date().toISOString() })
-                .eq('restaurant_id', resId);
+                .eq('restaurant_id', effectiveRestaurantId);
             if (error) throw error;
             setIsStoreOpen(nextState);
             setStoreStatusMsg(nextState ? 'Store is now OPEN online for customers' : 'Store is now CLOSED online (Bookings blocked)');
@@ -60,12 +61,17 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
         }
     };
 
-    // ─── Fetch All Table Reservations ───────────────────────────────────────────
+    // ─── Fetch All Table Reservations (Scoped by restaurant_id) ─────────────────
     const fetchReservations = useCallback(async () => {
+        if (!effectiveRestaurantId) {
+            setReservations([]);
+            return;
+        }
         try {
             const { data, error } = await supabase
                 .from('table_reservations')
                 .select('*')
+                .eq('restaurant_id', effectiveRestaurantId)
                 .order('booking_date', { ascending: false })
                 .order('start_time', { ascending: true });
             if (!error && data) {
@@ -74,7 +80,7 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
         } catch (err) {
             console.error('Error loading table reservations:', err);
         }
-    }, []);
+    }, [effectiveRestaurantId]);
 
     // ─── Update Reservation Status (Confirmed / Completed / Cancelled) ──────────
     const handleUpdateReservationStatus = async (id, newStatus) => {
@@ -82,6 +88,7 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
             const { error } = await supabase
                 .from('table_reservations')
                 .update({ status: newStatus })
+                .eq('restaurant_id', effectiveRestaurantId)
                 .eq('id', id);
             if (error) throw error;
             setReservations(prev => prev.map(r => r.id === id ? { ...r, status: newStatus } : r));
@@ -98,6 +105,7 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
             const { error } = await supabase
                 .from('table_reservations')
                 .delete()
+                .eq('restaurant_id', effectiveRestaurantId)
                 .eq('id', id);
             if (error) throw error;
             setReservations(prev => prev.filter(r => r.id !== id));
@@ -110,14 +118,25 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
     useEffect(() => {
         fetchStoreStatus();
         fetchReservations();
+        if (!effectiveRestaurantId) return;
 
-        // Realtime subscription for instant multi-device syncing
+        // Scoped Realtime subscription for instant multi-device syncing
         const resChannel = supabase
-            .channel('admin_dashboard_realtime')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'table_reservations' }, () => {
+            .channel(`admin_dashboard_realtime_${effectiveRestaurantId}`)
+            .on('postgres_changes', {
+                event: '*',
+                schema: 'public',
+                table: 'table_reservations',
+                filter: `restaurant_id=eq.${effectiveRestaurantId}`
+            }, () => {
                 fetchReservations();
             })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'restaurants' }, () => {
+            .on('postgres_changes', {
+                event: '*',
+                schema: 'public',
+                table: 'restaurants',
+                filter: `restaurant_id=eq.${effectiveRestaurantId}`
+            }, () => {
                 fetchStoreStatus();
             })
             .subscribe();
@@ -125,7 +144,7 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
         return () => {
             supabase.removeChannel(resChannel);
         };
-    }, [fetchStoreStatus, fetchReservations]);
+    }, [fetchStoreStatus, fetchReservations, effectiveRestaurantId]);
 
     const handleManualBackup = async () => {
         setBackupStatus('Creating Backup...');
@@ -203,35 +222,41 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
         // }
     };
 
-    // ─── Direct Supabase Dashboard Fetch (Browser Mode) ─────────────────────────
+    // ─── Direct Supabase Dashboard Fetch (Browser Mode, Scoped by restaurant_id) ──
     const fetchDashboardFromSupabase = useCallback(async () => {
+        if (!effectiveRestaurantId) {
+            setLoading(false);
+            return;
+        }
         setLoading(true);
         try {
-            const restaurantId = localStorage.getItem('dine360_restaurant_id');
-
-            // 1. Fetch all completed QR orders from restaurant_orders
+            // 1. Fetch completed QR orders strictly for this restaurant
             const { data: qrOrders } = await supabase
                 .from('restaurant_orders')
                 .select('*')
+                .eq('restaurant_id', effectiveRestaurantId)
                 .eq('status', 'Completed')
                 .order('created_at', { ascending: false });
 
-            // 2. Fetch all settled cashier tickets from sales_tickets
+            // 2. Fetch settled cashier tickets strictly for this restaurant
             const { data: cashierTickets } = await supabase
                 .from('sales_tickets')
                 .select('*')
+                .eq('restaurant_id', effectiveRestaurantId)
                 .eq('status', 'paid')
                 .order('created_at', { ascending: false });
 
-            // 3. Fetch all ticket items for top-item analytics
+            // 3. Fetch ticket items strictly for this restaurant
             const { data: ticketItems } = await supabase
                 .from('sales_ticket_items')
-                .select('*');
+                .select('*')
+                .eq('restaurant_id', effectiveRestaurantId);
 
-            // 4. Fetch menu/inventory to map real categories
+            // 4. Fetch menu/inventory strictly for this restaurant
             const { data: inventoryItems } = await supabase
                 .from('inventory')
-                .select('item_id, name, category');
+                .select('item_id, name, category')
+                .eq('restaurant_id', effectiveRestaurantId);
 
             const itemCatLookup = {};
             (inventoryItems || []).forEach(inv => {
@@ -372,7 +397,7 @@ export default function AdminDashboard({ onNavigate, currentUser }) {
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [effectiveRestaurantId]);
 
     useEffect(() => {
         let isMounted = true;

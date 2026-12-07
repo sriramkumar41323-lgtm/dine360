@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS public.restaurants (
     owner_name VARCHAR(255) NOT NULL,
     branch VARCHAR(150) DEFAULT 'Main Branch',
     location TEXT NOT NULL,
+    website_url TEXT,
+    logo_url TEXT,
     password_hash TEXT NOT NULL,
     plan_status VARCHAR(50) DEFAULT 'trial' CHECK (plan_status IN ('trial', 'active', 'expired', 'suspended')),
     trial_start_date TIMESTAMPTZ DEFAULT NOW(),
@@ -183,6 +185,7 @@ CREATE TABLE IF NOT EXISTS public.restaurant_tables (
     restaurant_id VARCHAR(50) NOT NULL REFERENCES public.restaurants(restaurant_id) ON DELETE CASCADE,
     table_name VARCHAR(100) NOT NULL, -- e.g., 'Table 01', 'Balcony A'
     seating_capacity INTEGER NOT NULL DEFAULT 4,
+    section VARCHAR(100) DEFAULT 'Main Dining',
     status VARCHAR(50) DEFAULT 'Empty' CHECK (status IN ('Empty', 'Occupied', 'Reserved')),
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -323,4 +326,9 @@ BEGIN
         REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon;
     END IF;
 END $$;
+
+-- Safe incremental migrations for existing Supabase databases
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS website_url TEXT;
+ALTER TABLE public.restaurants ADD COLUMN IF NOT EXISTS logo_url TEXT;
+ALTER TABLE public.restaurant_tables ADD COLUMN IF NOT EXISTS section VARCHAR(100) DEFAULT 'Main Dining';
 

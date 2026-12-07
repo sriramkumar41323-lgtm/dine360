@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabaseClient'; 
 import { QRCodeCanvas } from 'qrcode.react';
+
+const DEFAULT_WEBSITE_URL = 'https://royal-spice-website-weld.vercel.app';
 
 const TableManager = ({ restaurantId, onNavigate }) => {
   const [tables, setTables] = useState([]);
@@ -16,52 +18,55 @@ const TableManager = ({ restaurantId, onNavigate }) => {
   const [editSection, setEditSection] = useState('Main Dining');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
-  // Effective Restaurant ID fallback
-  const effectiveResId = restaurantId || localStorage.getItem('dine360_restaurant_id') || 'D360-RJY-1997';
+  // Website URL for QR codes (loaded per restaurant from Supabase restaurants.website_url)
+  const [websiteUrl, setWebsiteUrl] = useState(DEFAULT_WEBSITE_URL);
+  const [websiteUrlInput, setWebsiteUrlInput] = useState(DEFAULT_WEBSITE_URL);
+  const [isSavingWebsiteUrl, setIsSavingWebsiteUrl] = useState(false);
 
-  useEffect(() => {
-    fetchTables();
+  // Effective Restaurant ID (strictly isolated per logged-in restaurant)
+  const effectiveResId = restaurantId || localStorage.getItem('dine360_restaurant_id') || '';
 
-    const channel = supabase
-      .channel('table-manager-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'restaurant_tables' }, () => {
-        fetchTables();
-      })
-      .subscribe();
+  const fetchRestaurantWebsiteUrl = useCallback(async () => {
+    if (!effectiveResId) return;
+    try {
+      const { data } = await supabase
+        .from('restaurants')
+        .select('website_url')
+        .eq('restaurant_id', effectiveResId)
+        .maybeSingle();
+      const resolved = (data?.website_url || '').trim() || DEFAULT_WEBSITE_URL;
+      setWebsiteUrl(resolved);
+      setWebsiteUrlInput(resolved);
+    } catch (err) {
+      console.warn('Could not load restaurant website_url:', err);
+    }
+  }, [effectiveResId]);
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [restaurantId]);
-
-  const fetchTables = async () => {
+  const fetchTables = useCallback(async () => {
+    if (!effectiveResId) {
+      setTables([]);
+      return;
+    }
     setIsLoading(true);
     try {
       const { data, error } = await supabase
         .from('restaurant_tables')
         .select('*')
+        .eq('restaurant_id', effectiveResId)
         .order('created_at', { ascending: true });
       
       if (error) {
         console.error("Error fetching tables:", error);
+        setTables([]);
       } else if (data && data.length > 0) {
-        // Match by effective restaurant ID if available; if none match, display all active restaurant tables
-        const matched = effectiveResId ? data.filter(t => t.restaurant_id === effectiveResId) : [];
-        const tablesToDisplay = matched.length > 0 ? matched : data;
-        
         // Sort tables naturally so Table - 1, Table - 2 ... Table - 21 are in order
-        const sorted = [...tablesToDisplay].sort((a, b) => {
+        const sorted = [...data].sort((a, b) => {
           const numA = parseInt((a.table_name || '').replace(/\D/g, ''), 10);
           const numB = parseInt((b.table_name || '').replace(/\D/g, ''), 10);
           if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
           return (a.table_name || '').localeCompare(b.table_name || '', undefined, { numeric: true });
         });
         setTables(sorted);
-
-        // Keep local storage in sync with actual restaurant ID
-        if (tablesToDisplay[0]?.restaurant_id) {
-          localStorage.setItem('dine360_restaurant_id', tablesToDisplay[0].restaurant_id);
-        }
       } else {
         setTables([]);
       }
@@ -70,19 +75,68 @@ const TableManager = ({ restaurantId, onNavigate }) => {
     } finally {
       setIsLoading(false);
     }
+  }, [effectiveResId]);
+
+  useEffect(() => {
+    if (!effectiveResId) return;
+    const initTimer = setTimeout(() => {
+      fetchTables();
+      fetchRestaurantWebsiteUrl();
+    }, 0);
+
+    const channel = supabase
+      .channel(`table-manager-changes-${effectiveResId}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'restaurant_tables',
+        filter: `restaurant_id=eq.${effectiveResId}`
+      }, () => {
+        fetchTables();
+      })
+      .subscribe();
+
+    return () => {
+      clearTimeout(initTimer);
+      supabase.removeChannel(channel);
+    };
+  }, [effectiveResId, fetchTables, fetchRestaurantWebsiteUrl]);
+
+  const handleSaveWebsiteUrl = async (e) => {
+    e.preventDefault();
+    if (!effectiveResId) return;
+    const cleanUrl = websiteUrlInput.trim().replace(/\/+$/, '') || DEFAULT_WEBSITE_URL;
+    setIsSavingWebsiteUrl(true);
+    try {
+      const { error } = await supabase
+        .from('restaurants')
+        .update({ website_url: cleanUrl, updated_at: new Date().toISOString() })
+        .eq('restaurant_id', effectiveResId);
+      if (error) throw error;
+      setWebsiteUrl(cleanUrl);
+      setWebsiteUrlInput(cleanUrl);
+      alert('QR Website URL updated for this restaurant!');
+    } catch (err) {
+      alert('Error updating website URL: ' + err.message);
+    } finally {
+      setIsSavingWebsiteUrl(false);
+    }
   };
 
   const handleAddTable = async (e) => {
     e.preventDefault();
     if (!tableName.trim()) return;
+    if (!effectiveResId) {
+      alert('Restaurant ID missing. Please sign in again.');
+      return;
+    }
 
     setIsAdding(true);
     try {
-      const targetResId = effectiveResId || tables[0]?.restaurant_id || 'D360-RJY-1997';
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from('restaurant_tables')
         .insert([
-          { restaurant_id: targetResId, table_name: tableName.trim(), seating_capacity: capacity }
+          { restaurant_id: effectiveResId, table_name: tableName.trim(), seating_capacity: capacity }
         ])
         .select();
 
@@ -176,6 +230,32 @@ const TableManager = ({ restaurantId, onNavigate }) => {
           </button>
         </div>
         
+        {/* Connected Website URL for QR Codes */}
+        <div className="bg-white border border-slate-200 p-4 rounded-xl shadow-xs mb-6">
+          <form onSubmit={handleSaveWebsiteUrl} className="flex flex-wrap gap-3 items-end">
+            <div className="flex-1 min-w-[260px] flex flex-col gap-1">
+              <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
+                Restaurant Website URL (Used for Table QR Codes)
+              </label>
+              <input
+                type="url"
+                placeholder="https://your-restaurant.vercel.app"
+                value={websiteUrlInput}
+                onChange={(e) => setWebsiteUrlInput(e.target.value)}
+                className="bg-slate-50 border border-slate-300 text-slate-900 p-2 rounded-lg text-sm focus:outline-none focus:border-orange-500 font-mono"
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isSavingWebsiteUrl}
+              className="bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white px-5 py-2.5 rounded-lg text-xs font-bold shadow-xs transition-all cursor-pointer"
+            >
+              {isSavingWebsiteUrl ? 'Saving...' : 'Save Website URL'}
+            </button>
+          </form>
+        </div>
+
         {/* Table Add Form */}
         <div className="bg-white border border-slate-200 p-6 rounded-xl shadow-sm mb-8">
           <form onSubmit={handleAddTable} className="flex flex-wrap gap-4 items-end">
@@ -256,7 +336,7 @@ const TableManager = ({ restaurantId, onNavigate }) => {
                 
                 <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 shadow-inner mb-4">
                   <QRCodeCanvas 
-                    value={`https://royal-spice-website-weld.vercel.app/?table_id=${table.id}&res_id=${table.restaurant_id || effectiveResId || 'D360-RJY-1997'}`} 
+                    value={`${websiteUrl.replace(/\/+$/, '')}/?table_id=${table.id}&res_id=${table.restaurant_id || effectiveResId}`} 
                     size={140} 
                     level="H"
                   />

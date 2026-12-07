@@ -12,7 +12,8 @@ const DEFAULT_FORM = {
     type: 'veg'
 };
 
-export default function InventoryManager({ onNavigate, currentUser }) {
+export default function InventoryManager({ onNavigate, currentUser, restaurantId: propRestaurantId }) {
+    const effectiveRestaurantId = propRestaurantId || localStorage.getItem('dine360_restaurant_id') || '';
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
     const [formData, setFormData] = useState(DEFAULT_FORM);
@@ -34,20 +35,23 @@ export default function InventoryManager({ onNavigate, currentUser }) {
 
     const fetchInventory = useCallback(async () => {
         setLoading(true);
-        try {
-            // 1. Direct fetch from Supabase inventory table
-            const { data, error } = await supabase
-                .from('inventory')
-                .select('*')
-                .order('name', { ascending: true });
+        if (effectiveRestaurantId) {
+            try {
+                // 1. Direct fetch from Supabase inventory table scoped to this restaurant
+                const { data, error } = await supabase
+                    .from('inventory')
+                    .select('*')
+                    .eq('restaurant_id', effectiveRestaurantId)
+                    .order('name', { ascending: true });
 
-            if (!error && data) {
-                setItems(data.map(i => ({ ...i, item_id: i.item_id || i.id, id: i.id || i.item_id })));
-                setLoading(false);
-                return;
+                if (!error && data) {
+                    setItems(data.map(i => ({ ...i, item_id: i.item_id || i.id, id: i.id || i.item_id })));
+                    setLoading(false);
+                    return;
+                }
+            } catch (err) {
+                console.warn('Error fetching inventory from Supabase:', err);
             }
-        } catch (err) {
-            console.warn('Error fetching inventory from Supabase:', err);
         }
 
         // 2. Offline fallback to local Electron SQLite if Supabase unavailable
@@ -72,16 +76,21 @@ export default function InventoryManager({ onNavigate, currentUser }) {
             setItems([]);
             setLoading(false);
         }
-    }, []);
+    }, [effectiveRestaurantId]);
 
-    // Initial mount & Supabase Realtime Listener
+    // Initial mount & Scoped Supabase Realtime Listener
     useEffect(() => {
         fetchInventory();
+        if (!effectiveRestaurantId) return;
 
         const channel = supabase
-            .channel('inventory-realtime-all')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory' }, (payload) => {
-                console.log('🔄 Realtime inventory change:', payload);
+            .channel(`inventory-realtime-${effectiveRestaurantId}`)
+            .on('postgres_changes', {
+                event: '*',
+                schema: 'public',
+                table: 'inventory',
+                filter: `restaurant_id=eq.${effectiveRestaurantId}`
+            }, () => {
                 fetchInventory();
             })
             .subscribe();
@@ -89,7 +98,7 @@ export default function InventoryManager({ onNavigate, currentUser }) {
         return () => {
             supabase.removeChannel(channel);
         };
-    }, [fetchInventory]);
+    }, [fetchInventory, effectiveRestaurantId]);
 
     // Keep categories in sync with loaded items
     useEffect(() => {
@@ -129,6 +138,7 @@ export default function InventoryManager({ onNavigate, currentUser }) {
             const { error } = await supabase
                 .from('inventory')
                 .update({ category: trimmedNew, updated_at: new Date().toISOString() })
+                .eq('restaurant_id', effectiveRestaurantId)
                 .eq('category', oldName);
 
             if (error) throw error;
@@ -160,6 +170,7 @@ export default function InventoryManager({ onNavigate, currentUser }) {
                 await supabase
                     .from('inventory')
                     .update({ category: 'General', updated_at: new Date().toISOString() })
+                    .eq('restaurant_id', effectiveRestaurantId)
                     .eq('category', catName);
             } catch (err) {
                 console.warn('Error reassigning items:', err);
@@ -186,7 +197,11 @@ export default function InventoryManager({ onNavigate, currentUser }) {
             return;
         }
 
-        const restaurantId = localStorage.getItem('dine360_restaurant_id') || 'D360-AND-4229';
+        if (!effectiveRestaurantId) {
+            alert("Restaurant ID not found. Please sign in again.");
+            return;
+        }
+        const restaurantId = effectiveRestaurantId;
         const priceNum = Number(formData.price);
         const payload = {
             restaurant_id: restaurantId,
@@ -200,7 +215,7 @@ export default function InventoryManager({ onNavigate, currentUser }) {
 
         try {
             if (editingItemId) {
-                // Update in Supabase
+                // Update in Supabase scoped to this restaurant
                 const { error } = await supabase
                     .from('inventory')
                     .update({
@@ -210,6 +225,7 @@ export default function InventoryManager({ onNavigate, currentUser }) {
                         type: payload.type,
                         updated_at: new Date().toISOString()
                     })
+                    .eq('restaurant_id', restaurantId)
                     .or(`id.eq.${editingItemId},item_id.eq.${editingItemId}`);
 
                 if (error) throw error;
@@ -265,6 +281,7 @@ export default function InventoryManager({ onNavigate, currentUser }) {
             const { error } = await supabase
                 .from('inventory')
                 .delete()
+                .eq('restaurant_id', effectiveRestaurantId)
                 .or(`id.eq.${itemId},item_id.eq.${itemId}`);
 
             if (error) throw error;

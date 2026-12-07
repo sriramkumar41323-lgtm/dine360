@@ -71,6 +71,16 @@ export default function App() {
       const info = hwRes?.licenseInfo || {};
       setLicenseInfo(info);
 
+      if (info.restaurantId) {
+        localStorage.setItem('dine360_restaurant_id', info.restaurantId);
+      }
+      if (info.restaurantName) {
+        localStorage.setItem('dine360_restaurant_name', info.restaurantName);
+      }
+      if (info.ownerName) {
+        localStorage.setItem('dine360_owner_name', info.ownerName);
+      }
+
       if (hwRes && hwRes.activated === true && info.isRegistered) {
         setIsHardwareValid(true);
         setIsRegistered(true);
@@ -105,20 +115,23 @@ export default function App() {
     };
   }, [checkLicenseAndSecurity]);
 
-  // Global Realtime Listener for new customer orders synced via Supabase
+  // Global Realtime Listener scoped to active restaurant
   useEffect(() => {
+    const activeResId = licenseInfo?.restaurantId;
+    if (!activeResId) return;
+
     const channel = supabase
-      .channel('global-restaurant-orders-sync')
+      .channel(`global-orders-${activeResId}`)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'restaurant_orders',
+          filter: `restaurant_id=eq.${activeResId}`
         },
         (payload) => {
-          console.log('Live new order captured globally!', payload.new);
-          // Triggers update or notification event across active sessions
+          console.log('Live new order captured for restaurant:', activeResId, payload.new);
         }
       )
       .subscribe();
@@ -126,7 +139,7 @@ export default function App() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [licenseInfo?.restaurantId]);
 
   // Listen for OTA Auto-Updater IPC events
   useEffect(() => {
@@ -313,17 +326,27 @@ export default function App() {
             currentUser={currentUser} 
             activeTicketId={activeTicketId}
             setActiveTicketId={setActiveTicketId}
+            restaurantId={licenseInfo?.restaurantId || localStorage.getItem('dine360_restaurant_id') || ''}
+            restaurantName={licenseInfo?.restaurantName || localStorage.getItem('dine360_restaurant_name') || 'Dine360 POS'}
           />
         )}
         {activeScreen === 'dashboard' && (
-          <AdminDashboard onNavigate={handleNavigate} currentUser={currentUser} />
+          <AdminDashboard 
+            onNavigate={handleNavigate} 
+            currentUser={currentUser} 
+            restaurantId={licenseInfo?.restaurantId || localStorage.getItem('dine360_restaurant_id') || ''}
+          />
         )}
         {activeScreen === 'inventory' && (
-          <InventoryManager onNavigate={handleNavigate} currentUser={currentUser} />
+          <InventoryManager 
+            onNavigate={handleNavigate} 
+            currentUser={currentUser} 
+            restaurantId={licenseInfo?.restaurantId || localStorage.getItem('dine360_restaurant_id') || ''}
+          />
         )}
         {activeScreen === 'tables' && (
           <TableManager 
-            restaurantId={licenseInfo?.restaurantId || localStorage.getItem('dine360_restaurant_id') || 'D360-RJY-1997'} 
+            restaurantId={licenseInfo?.restaurantId || localStorage.getItem('dine360_restaurant_id') || ''} 
             onNavigate={handleNavigate}
           />
         )}

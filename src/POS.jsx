@@ -4,12 +4,7 @@ import Cart from './components/Cart';
 import TableGrid from './components/TableGrid';
 import SplitPaymentModal from './components/SplitPaymentModal';
 import { supabase } from './supabaseClient';
-import { createClient } from '@supabase/supabase-js';
 import { getNextDailyTicket, formatDisplayTicketNumber } from './utils/ticketSequence';
-
-// Vercel Live Website Supabase backend credentials
-const VERCEL_SUPABASE_URL = 'https://dfijxyaapeyphtqzsctu.supabase.co';
-const VERCEL_SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRmaWp4eWFhcGV5cGh0cXpzY3R1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg3NjU0MzQsImV4cCI6MjEwNDM0MTQzNH0.J_gG6FTBZ-wXZb0wpaK0ocJp0V0vLlCg1PxmOUNO3zY';
 
 const DEFAULT_CATEGORIES = ["All", "Starters", "Main Course", "Biryanis", "Breads", "Beverages", "Desserts"];
 
@@ -19,8 +14,12 @@ export default function POS({
     onNavigate,
     currentUser,
     activeTicketId: propActiveTicketId,
-    setActiveTicketId: propSetActiveTicketId
+    setActiveTicketId: propSetActiveTicketId,
+    restaurantId: propRestaurantId,
+    restaurantName: propRestaurantName
 }) {
+    const effectiveRestaurantId = propRestaurantId || localStorage.getItem('dine360_restaurant_id') || '';
+    const effectiveRestaurantName = propRestaurantName || localStorage.getItem('dine360_restaurant_name') || 'Dine360 POS';
     const isManager = currentUser?.role === 'manager';
     const [menuItems, setMenuItems] = useState([]);
     const [view, setView] = useState("menu"); // "menu" | "dine-in"
@@ -31,17 +30,8 @@ export default function POS({
     // Sidebar drawer state
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-    // Tables dynamic ga database nunchi load avthayi
-    const [tables, setTables] = useState([
-        { id: 1, num: "T1", cap: 4, section: "Main Dining", status: "empty", bill: 0 },
-        { id: 2, num: "T2", cap: 4, section: "Main Dining", status: "empty", bill: 0 },
-        { id: 3, num: "T3", cap: 4, section: "Main Dining", status: "empty", bill: 0 },
-        { id: 4, num: "T4", cap: 6, section: "AC Hall", status: "empty", bill: 0 },
-        { id: 5, num: "T5", cap: 4, section: "AC Hall", status: "empty", bill: 0 },
-        { id: 6, num: "T6", cap: 8, section: "VIP Section", status: "empty", bill: 0 },
-        { id: 7, num: "T7", cap: 4, section: "Outdoor / Terrace", status: "empty", bill: 0 },
-        { id: 8, num: "T8", cap: 4, section: "Outdoor / Terrace", status: "empty", bill: 0 }
-    ]);
+    // Tables dynamically loaded from Supabase for effectiveRestaurantId
+    const [tables, setTables] = useState([]);
 
     const [orderType, setOrderType] = useState("Dine-In");
     const [selectedTable, setSelectedTable] = useState(null);
@@ -65,7 +55,7 @@ export default function POS({
     const [liveOrderNotification, setLiveOrderNotification] = useState(null);
 
     // Audio chime generator: Plays /ding.wav with HTML5 Audio and Web Audio API fallback
-    const playOrderChime = () => {
+    const playOrderChime = useCallback(() => {
         // 1. Primary: Direct HTML5 Audio element with static /ding.wav
         try {
             const ding = new Audio('/ding.wav');
@@ -87,7 +77,6 @@ export default function POS({
 
                 const runOscillators = () => {
                     const now = ctx.currentTime;
-                    // First chime note: D5 (587.33 Hz)
                     const osc1 = ctx.createOscillator();
                     const gain1 = ctx.createGain();
                     osc1.type = 'sine';
@@ -99,7 +88,6 @@ export default function POS({
                     osc1.start(now);
                     osc1.stop(now + 0.35);
 
-                    // Second chime note: A5 (880 Hz)
                     const osc2 = ctx.createOscillator();
                     const gain2 = ctx.createGain();
                     osc2.type = 'sine';
@@ -121,7 +109,7 @@ export default function POS({
         } catch (e) {
             console.warn('Web Audio error:', e);
         }
-    };
+    }, []);
 
     // Pre-unlock AudioContext on first user interaction
     useEffect(() => {
@@ -158,14 +146,6 @@ export default function POS({
         }, 10000);
         return () => clearInterval(interval);
     }, []);
-
-    // Fetch Tables & Live QR Orders from Supabase
-    useEffect(() => {
-        // Triggered on grid refresh
-        if (typeof syncTablesAndOrders === 'function') {
-            syncTablesAndOrders();
-        }
-    }, [refreshGridTrigger]);
 
     useEffect(() => {
         let isMounted = true;
@@ -216,27 +196,30 @@ export default function POS({
         }
     };
 
-    // 100% Dynamic Supabase Inventory Fetcher with Local SQLite Fallback
+    // 100% Dynamic Supabase Inventory Fetcher (Scoped by restaurant_id) with Local SQLite Fallback
     const fetchInventoryFromCloud = useCallback(async () => {
-        try {
-            const { data, error } = await supabase
-                .from('inventory')
-                .select('*')
-                .eq('is_active', true)
-                .order('name', { ascending: true });
+        if (effectiveRestaurantId) {
+            try {
+                const { data, error } = await supabase
+                    .from('inventory')
+                    .select('*')
+                    .eq('restaurant_id', effectiveRestaurantId)
+                    .eq('is_active', true)
+                    .order('name', { ascending: true });
 
-            if (!error && data) {
-                const mapped = data.map(i => ({
-                    ...i,
-                    id: i.item_id || i.id,
-                    item_id: i.item_id || i.id,
-                    price: Number(i.price) || 0
-                }));
-                setMenuItems(mapped);
-                return;
+                if (!error && data) {
+                    const mapped = data.map(i => ({
+                        ...i,
+                        id: i.item_id || i.id,
+                        item_id: i.item_id || i.id,
+                        price: Number(i.price) || 0
+                    }));
+                    setMenuItems(mapped);
+                    return;
+                }
+            } catch (err) {
+                console.warn('Error fetching inventory from Supabase:', err);
             }
-        } catch (err) {
-            console.warn('Error fetching inventory from Supabase:', err);
         }
 
         // Offline fallback to local Electron SQLite
@@ -258,16 +241,21 @@ export default function POS({
         } else {
             setMenuItems([]);
         }
-    }, []);
+    }, [effectiveRestaurantId]);
 
-    // Initial mount & Supabase Realtime Listener for instant menu sync
+    // Initial mount & Scoped Supabase Realtime Listener for instant menu sync
     useEffect(() => {
         fetchInventoryFromCloud();
+        if (!effectiveRestaurantId) return;
 
         const invChannel = supabase
-            .channel('pos-inventory-realtime-sync')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory' }, (payload) => {
-                console.log('🔄 Realtime inventory update in POS:', payload);
+            .channel(`pos-inventory-sync-${effectiveRestaurantId}`)
+            .on('postgres_changes', {
+                event: '*',
+                schema: 'public',
+                table: 'inventory',
+                filter: `restaurant_id=eq.${effectiveRestaurantId}`
+            }, () => {
                 fetchInventoryFromCloud();
             })
             .subscribe();
@@ -275,40 +263,41 @@ export default function POS({
         return () => {
             supabase.removeChannel(invChannel);
         };
-    }, [fetchInventoryFromCloud]);
+    }, [fetchInventoryFromCloud, effectiveRestaurantId]);
 
-    // Keep tables ref updated so subscription never tears down and reconnects
-    const tablesRef = useRef(tables);
-    useEffect(() => {
-        tablesRef.current = tables;
-    }, [tables]);
-
-    // Tracks processed order IDs to avoid duplicate chimes
+    // Tracks processed order IDs to avoid duplicate chimes and QR-synced tables
     const acknowledgedOrdersRef = useRef(new Set());
     const isFirstSyncRef = useRef(true);
     const kotSentTablesRef = useRef(new Set());
+    const qrSyncedTablesRef = useRef(new Set());
 
-    // Rock-Solid Realtime & Polling Sync between Supabase restaurant_orders and POS Table Carts
+    // Scoped Realtime & Polling Sync between Supabase restaurant_orders and POS Table Carts
     const syncTablesAndOrders = useCallback(async () => {
+        if (!effectiveRestaurantId) return;
         try {
-            // 1. Fetch tables definition from Supabase
+            // 1. Fetch tables definition strictly for this restaurant
             const { data: dbTables, error: tErr } = await supabase
                 .from('restaurant_tables')
                 .select('*')
+                .eq('restaurant_id', effectiveRestaurantId)
+                .eq('is_active', true)
                 .order('created_at', { ascending: true });
 
             if (tErr) console.warn('Error fetching tables:', tErr);
 
-            // 2. Fetch all active live orders (Pending or KOT_Printed) from restaurant_orders
+            // 2. Fetch active live orders strictly for this restaurant
             const { data: pendingOrders, error: oErr } = await supabase
                 .from('restaurant_orders')
                 .select('*')
+                .eq('restaurant_id', effectiveRestaurantId)
                 .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed'])
                 .order('created_at', { ascending: true });
 
             if (oErr) console.warn('Error fetching pending orders:', oErr);
 
-            const activeTables = (dbTables && dbTables.length > 0) ? dbTables : (tablesRef.current || []);
+            const activeTables = [...(dbTables || [])].sort((a, b) =>
+                (a.table_name || '').localeCompare(b.table_name || '', undefined, { numeric: true })
+            );
 
             // 3. Map orders to tables and accumulate cart items
             const newTableCarts = {};
@@ -317,22 +306,20 @@ export default function POS({
             let newlyArrivedOrder = null;
 
             (pendingOrders || []).forEach(order => {
-                // Match table by UUID or Name
-                const targetTableNum = String(order.table_id || order.table_name || '1').trim();
+                const targetTableNum = String(order.table_id || order.table_name || '').trim();
                 const matched = activeTables.find(t =>
                     String(t.id).trim() === targetTableNum ||
-                    String(t.num || '').toLowerCase() === targetTableNum.toLowerCase() ||
-                    String(t.name || '').toLowerCase() === targetTableNum.toLowerCase() ||
                     String(t.table_name || '').toLowerCase() === targetTableNum.toLowerCase() ||
-                    String(t.num || '').replace(/\D+/g, '') === targetTableNum.replace(/\D+/g, '')
+                    String(t.table_name || '').replace(/\D+/g, '') === targetTableNum.replace(/\D+/g, '')
                 ) || activeTables[0];
 
                 const tId = matched ? matched.id : targetTableNum;
+                if (!tId) return;
+
                 const isTableAlreadySentKOT = kotSentTablesRef.current.has(String(tId)) ||
                                               kotSentTablesRef.current.has(String(targetTableNum)) ||
-                                              (matched && kotSentTablesRef.current.has(String(matched.num)));
+                                              (matched && kotSentTablesRef.current.has(String(matched.table_name)));
 
-                // Check if this is a brand new order we haven't chimed for yet
                 if (!acknowledgedOrdersRef.current.has(order.id)) {
                     acknowledgedOrdersRef.current.add(order.id);
                     if (!isFirstSyncRef.current) {
@@ -340,13 +327,13 @@ export default function POS({
                     }
                 }
 
-                // Parse items
                 let rawItems = order.items;
                 if (typeof rawItems === 'string') {
-                    try { rawItems = JSON.parse(rawItems); } catch (e) { rawItems = []; }
+                    try { rawItems = JSON.parse(rawItems); } catch { rawItems = []; }
                 }
 
                 if (!newTableCarts[tId]) newTableCarts[tId] = [];
+                qrSyncedTablesRef.current.add(String(tId));
 
                 (rawItems || []).forEach((item, idx) => {
                     const name = item.name || 'Item';
@@ -378,50 +365,53 @@ export default function POS({
             isFirstSyncRef.current = false;
 
             // 4. Update formatted tables state
-            if (activeTables.length > 0) {
-                const formattedTables = activeTables.map((t, index) => {
-                    const hasPending = Boolean(newTableCarts[t.id] && newTableCarts[t.id].length > 0);
-                    return {
-                        id: t.id,
-                        num: t.name || t.table_name || t.num || `T${index + 1}`,
-                        cap: t.cap || t.capacity || t.seating_capacity || 4,
-                        section: t.section || (index % 3 === 0 ? "AC Hall" : index % 4 === 0 ? "VIP Section" : "Main Dining"),
-                        status: hasPending ? 'occupied' : (t.status || 'empty').toLowerCase(),
-                        bill: tableBills[t.id] || t.bill || 0
-                    };
-                });
-                setTables(formattedTables);
-            }
+            const formattedTables = activeTables.map((t, index) => {
+                const hasPending = Boolean(newTableCarts[t.id] && newTableCarts[t.id].length > 0);
+                return {
+                    id: t.id,
+                    num: t.table_name || t.name || t.num || `T${index + 1}`,
+                    cap: t.seating_capacity || t.cap || t.capacity || 4,
+                    section: t.section || (index % 3 === 0 ? "AC Hall" : index % 4 === 0 ? "VIP Section" : "Main Dining"),
+                    status: hasPending ? 'occupied' : (t.status || 'empty').toLowerCase(),
+                    bill: tableBills[t.id] || t.bill || 0
+                };
+            });
+            setTables(formattedTables);
 
-            // 5. Merge carts into tableCarts state
+            // 5. Merge QR carts & clear tables whose QR orders were completed
             setTableCarts(prev => {
                 const merged = { ...prev };
+                qrSyncedTablesRef.current.forEach(syncedId => {
+                    if (!newTableCarts[syncedId]) {
+                        delete merged[syncedId];
+                        qrSyncedTablesRef.current.delete(syncedId);
+                    }
+                });
                 Object.keys(newTableCarts).forEach(tId => {
                     merged[tId] = newTableCarts[tId];
                 });
                 return merged;
             });
 
-            // 6. Merge locks only for tables that have bill_printed status
             if (Object.keys(newTableLocks).length > 0) {
-                setLockedTables(prev => ({
-                    ...prev,
-                    ...newTableLocks
-                }));
+                setLockedTables(prev => ({ ...prev, ...newTableLocks }));
             }
 
-            // 7. If a new order was detected during polling or realtime:
+            // 6. Notify staff if a brand-new QR order arrived
             if (newlyArrivedOrder) {
                 playOrderChime();
-                const targetTableNum = String(newlyArrivedOrder.table_id || newlyArrivedOrder.table_name || '1').trim();
-                const matched = activeTables.find(t => String(t.id).trim() === targetTableNum || String(t.num || '').replace(/\D+/g, '') === targetTableNum.replace(/\D+/g, ''));
+                const targetTableNum = String(newlyArrivedOrder.table_id || newlyArrivedOrder.table_name || '').trim();
+                const matched = activeTables.find(t =>
+                    String(t.id).trim() === targetTableNum ||
+                    String(t.table_name || '').toLowerCase() === targetTableNum.toLowerCase()
+                );
                 let itemsList = newlyArrivedOrder.items;
                 if (typeof itemsList === 'string') {
-                    try { itemsList = JSON.parse(itemsList); } catch (e) { itemsList = []; }
+                    try { itemsList = JSON.parse(itemsList); } catch { itemsList = []; }
                 }
                 setLiveOrderNotification({
                     tableId: matched ? matched.id : targetTableNum,
-                    tableNum: matched ? (matched.num || matched.table_name || `Table ${targetTableNum}`) : `Table ${targetTableNum}`,
+                    tableNum: matched ? (matched.table_name || `Table ${targetTableNum}`) : (newlyArrivedOrder.table_name || `Table ${targetTableNum}`),
                     itemsCount: (itemsList || []).reduce((sum, item) => sum + (Number(item.qty || item.quantity || 1)), 0),
                     amount: Math.round(Number(newlyArrivedOrder.total_amount) || 0),
                     items: itemsList,
@@ -431,62 +421,43 @@ export default function POS({
         } catch (err) {
             console.error('Error in syncTablesAndOrders:', err);
         }
-    }, [playOrderChime]);
+    }, [effectiveRestaurantId, playOrderChime]);
 
-    // Initial mount sync & 4-second Polling interval (failsafe guarantee)
+    // Trigger sync on mount, refreshGridTrigger, and 4-second polling failsafe
     useEffect(() => {
         syncTablesAndOrders();
+    }, [syncTablesAndOrders, refreshGridTrigger]);
+
+    useEffect(() => {
         const pollInterval = setInterval(() => {
             syncTablesAndOrders();
         }, 4000);
         return () => clearInterval(pollInterval);
     }, [syncTablesAndOrders]);
 
-    // Persistent Realtime listener for customer portal QR orders
+    // Scoped Persistent Realtime listener strictly for effectiveRestaurantId
     useEffect(() => {
-        // Channel 1: Primary Supabase (restaurant_orders table)
+        if (!effectiveRestaurantId) return;
+
         const primaryChannel = supabase
-            .channel('pos-realtime-ro')
-            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'restaurant_orders' }, payload => {
-                console.log('✅ Realtime INSERT on restaurant_orders!', payload.new);
-                playOrderChime();
-                syncTablesAndOrders();
-            })
-            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'orders' }, payload => {
-                console.log('✅ Realtime INSERT on orders!', payload.new);
+            .channel(`pos-realtime-orders-${effectiveRestaurantId}`)
+            .on('postgres_changes', {
+                event: 'INSERT',
+                schema: 'public',
+                table: 'restaurant_orders',
+                filter: `restaurant_id=eq.${effectiveRestaurantId}`
+            }, () => {
                 playOrderChime();
                 syncTablesAndOrders();
             })
             .subscribe((status, err) => {
-                console.log('📡 Primary Supabase realtime status:', status, err || '');
+                if (err) console.warn('Primary Supabase realtime status:', status, err);
             });
-
-        // Channel 2: Live Vercel website Supabase client (https://dfijxyaapeyphtqzsctu.supabase.co)
-        let vercelClient = null;
-        let vercelChannel = null;
-        try {
-            vercelClient = createClient(VERCEL_SUPABASE_URL, VERCEL_SUPABASE_KEY);
-            vercelChannel = vercelClient
-                .channel('pos-realtime-vercel-site')
-                .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'orders' }, payload => {
-                    console.log('✅ Realtime INSERT from Vercel orders!', payload.new);
-                    playOrderChime();
-                    syncTablesAndOrders();
-                })
-                .subscribe((status, err) => {
-                    console.log('📡 Vercel site realtime status:', status, err || '');
-                });
-        } catch (err) {
-            console.warn('Vercel Supabase channel init error:', err);
-        }
 
         return () => {
             supabase.removeChannel(primaryChannel);
-            if (vercelClient && vercelChannel) {
-                vercelClient.removeChannel(vercelChannel);
-            }
         };
-    }, [syncTablesAndOrders, playOrderChime]);
+    }, [effectiveRestaurantId, syncTablesAndOrders, playOrderChime]);
 
     const isCurrentTableLocked = Boolean(selectedTable && lockedTables[selectedTable]);
     const cart = orderType === 'Dine-In' ? (selectedTable ? (tableCarts[selectedTable] || []) : []) : quickCart;
@@ -774,7 +745,7 @@ export default function POS({
 
         // Update Supabase restaurant_orders: update items JSON array to have kot_printed: 1
         // Note: status stays 'Pending' to comply with Postgres CHECK (status IN ('Pending', 'Completed', 'Cancelled'))
-        if (targetTable) {
+        if (targetTable && effectiveRestaurantId) {
             try {
                 const currentCart = tableCarts[targetTable] || cartData.cartItems || cartData.items || [];
                 const updatedItems = currentCart.map(i => ({
@@ -790,6 +761,7 @@ export default function POS({
                         items: updatedItems,
                         updated_at: new Date().toISOString() 
                     })
+                    .eq('restaurant_id', effectiveRestaurantId)
                     .or(`table_id.eq.${tableIdQuery},table_id.eq.${targetTable}`)
                     .eq('status', 'Pending')
                     .then(({ error }) => {
@@ -952,60 +924,55 @@ export default function POS({
             }
         }
 
-        // ── Browser Mode: Write to Supabase sales_tickets + sales_ticket_items ──
-        // This is required so Admin Dashboard revenue/analytics works correctly.
-        if (!ipcRenderer && !window.electronAPI?.closeTicket) {
+        const fallbackDailyTicket = getNextDailyTicket();
+        const safeTicketId = (typeof ticketId === 'number' && ticketId > 0 && ticketId < 2147483647)
+            ? ticketId
+            : fallbackDailyTicket.dbTicketId;
+        const dailySeq = (typeof ticketId === 'number' && ticketId >= 200000000 && ticketId <= 999999999)
+            ? parseInt(String(ticketId).slice(6), 10)
+            : (ticketId && ticketId < 10000 ? ticketId : fallbackDailyTicket.dailySeq);
+
+        // ── Write to Supabase sales_tickets + sales_ticket_items ──
+        if (effectiveRestaurantId) {
             try {
-                const restaurantId = localStorage.getItem('dine360_restaurant_id');
-                if (restaurantId) {
-                    const fallbackDailyTicket = getNextDailyTicket();
-                    const safeTicketId = (typeof ticketId === 'number' && ticketId > 0 && ticketId < 2147483647)
-                        ? ticketId
-                        : fallbackDailyTicket.dbTicketId;
-                    const dailySeq = (typeof ticketId === 'number' && ticketId >= 200000000 && ticketId <= 999999999)
-                        ? parseInt(String(ticketId).slice(6), 10)
-                        : (ticketId && ticketId < 10000 ? ticketId : fallbackDailyTicket.dailySeq);
-                    const orderItems = items || [];
-                    const bSub = orderItems.reduce((sum, i) => sum + (Number(i.price) * Number(i.qty || 1)), 0);
-                    const bTax = Math.round(bSub * 0.05 * 100) / 100;
-                    const bTotal = Math.round((bSub + bTax) * 100) / 100;
+                const orderItems = items || [];
+                const bSub = orderItems.reduce((sum, i) => sum + (Number(i.price) * Number(i.qty || 1)), 0);
+                const bTax = Math.round(bSub * 0.05 * 100) / 100;
+                const bTotal = Math.round((bSub + bTax) * 100) / 100;
 
-                    // 1. Insert into sales_tickets
-                    const { error: ticketErr } = await supabase
-                        .from('sales_tickets')
-                        .insert({
-                            restaurant_id: restaurantId,
-                            ticket_id: safeTicketId,
-                            order_type: currentOrderType,
-                            table_number: tableNumberStr,
-                            subtotal: bSub,
-                            tax: bTax,
-                            grand_total: bTotal,
-                            payment_method: paymentSummary || 'Cash',
-                            status: 'paid',
-                            total_paid: bTotal
-                        });
+                const { error: ticketErr } = await supabase
+                    .from('sales_tickets')
+                    .upsert({
+                        restaurant_id: effectiveRestaurantId,
+                        ticket_id: safeTicketId,
+                        order_type: currentOrderType,
+                        table_number: tableNumberStr,
+                        subtotal: bSub,
+                        tax: bTax,
+                        grand_total: bTotal,
+                        payment_method: paymentSummary || 'Cash',
+                        status: 'paid',
+                        total_paid: bTotal
+                    }, { onConflict: 'restaurant_id,ticket_id' });
 
-                    if (ticketErr) {
-                        console.error('sales_tickets insert error:', ticketErr);
-                    } else {
-                        // 2. Insert line items into sales_ticket_items
-                        const lineItems = orderItems.map(i => ({
-                            restaurant_id: restaurantId,
-                            ticket_id: safeTicketId,
-                            item_id: Number(i.item_id || i.id || 0),
-                            item_name: i.name || 'Item',
-                            quantity: Number(i.qty || 1),
-                            price_at_time: Number(i.price || 0),
-                            kot_printed: Number(i.kot_printed || 1)
-                        }));
+                if (ticketErr) {
+                    console.error('sales_tickets upsert error:', ticketErr);
+                } else {
+                    const lineItems = orderItems.map(i => ({
+                        restaurant_id: effectiveRestaurantId,
+                        ticket_id: safeTicketId,
+                        item_id: Number(i.item_id || i.id || 0),
+                        item_name: i.name || 'Item',
+                        quantity: Number(i.qty || 1),
+                        price_at_time: Number(i.price || 0),
+                        kot_printed: Number(i.kot_printed || 1)
+                    }));
 
-                        if (lineItems.length > 0) {
-                            const { error: itemErr } = await supabase
-                                .from('sales_ticket_items')
-                                .insert(lineItems);
-                            if (itemErr) console.error('sales_ticket_items insert error:', itemErr);
-                        }
+                    if (lineItems.length > 0) {
+                        const { error: itemErr } = await supabase
+                            .from('sales_ticket_items')
+                            .insert(lineItems);
+                        if (itemErr) console.error('sales_ticket_items insert error:', itemErr);
                     }
                 }
             } catch (err) {
@@ -1017,28 +984,32 @@ export default function POS({
         await handlePrintReceipt();
 
         // Reset Table to State 4: Settled / Empty (Green)
-        if (orderType === 'Dine-In') {
+        if (currentOrderType === 'Dine-In') {
             setTableCarts(prev => ({ ...prev, [targetTable]: [] }));
             setTables(prev => prev.map(t => t.id === targetTable ? { ...t, status: 'empty', bill: 0 } : t));
             kotSentTablesRef.current.delete(String(targetTable));
+            qrSyncedTablesRef.current.delete(String(targetTable));
             const matchedT = tables.find(t => t.id === targetTable || String(t.num) === String(targetTable));
             if (matchedT) {
                 kotSentTablesRef.current.delete(String(matchedT.id));
                 kotSentTablesRef.current.delete(String(matchedT.num));
             }
             
-            // Mark pending orders as Completed in Supabase
-            try {
-                supabase
-                    .from('restaurant_orders')
-                    .update({ status: 'Completed', updated_at: new Date().toISOString() })
-                    .eq('table_id', targetTable)
-                    .in('status', ['Pending', 'pending'])
-                    .then(({ error }) => {
-                        if (error) console.warn('Error marking restaurant_orders completed:', error);
-                    });
-            } catch (err) {
-                console.warn('Supabase completion error:', err);
+            // Mark pending QR orders for this table as Completed in Supabase
+            if (effectiveRestaurantId) {
+                try {
+                    supabase
+                        .from('restaurant_orders')
+                        .update({ status: 'Completed', updated_at: new Date().toISOString() })
+                        .eq('restaurant_id', effectiveRestaurantId)
+                        .or(`table_id.eq.${targetTable},table_name.eq.${tableNumberStr}`)
+                        .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed'])
+                        .then(({ error }) => {
+                            if (error) console.warn('Error marking restaurant_orders completed:', error);
+                        });
+                } catch (err) {
+                    console.warn('Supabase completion error:', err);
+                }
             }
         } else {
             setQuickCart([]);
@@ -1049,6 +1020,7 @@ export default function POS({
         const completed = {
             ticketId: ticketId || safeTicketId,
             dailySeq: dailySeq || null,
+            restaurantName: effectiveRestaurantName,
             orderType: currentOrderType,
             createdAt: new Date().toLocaleString('en-IN', {
                 timeZone: 'Asia/Kolkata',
@@ -1281,10 +1253,10 @@ export default function POS({
                         <div className="p-5 border-b border-slate-800 flex justify-between items-center bg-slate-950">
                             <div className="flex items-center gap-2.5">
                                 <span className="w-8 h-8 rounded-lg bg-orange-500 flex items-center justify-center font-black text-white text-base">
-                                    R
+                                    {effectiveRestaurantName.charAt(0).toUpperCase()}
                                 </span>
                                 <div>
-                                    <h2 className="font-black text-white text-base leading-tight">Royal Spice POS</h2>
+                                    <h2 className="font-black text-white text-base leading-tight">{effectiveRestaurantName}</h2>
                                     <p className="text-[11px] text-slate-400">Navigation Menu</p>
                                 </div>
                             </div>
@@ -1384,7 +1356,7 @@ export default function POS({
                                 🔒 Lock Terminal
                             </button>
                             <div className="text-[10px] text-center text-slate-500">
-                                Dine360 POS • Royal Spice
+                                Dine360 POS • {effectiveRestaurantName}
                             </div>
                         </div>
                     </div>
@@ -1409,7 +1381,7 @@ export default function POS({
                         </button>
 
                         <div>
-                            <h1 className="text-2xl font-black text-gray-900 tracking-tight leading-tight">Royal Spice</h1>
+                            <h1 className="text-2xl font-black text-gray-900 tracking-tight leading-tight">{effectiveRestaurantName}</h1>
                             <div className="flex items-center gap-2 mt-0.5">
                                 <span className="flex h-2.5 w-2.5 bg-emerald-500 rounded-full animate-pulse"></span>
                                 <span className="text-xs font-bold text-emerald-600">System Online</span>
@@ -1583,7 +1555,7 @@ export default function POS({
                             onSelectTable={handleSelectTable}
                             activeTicketId={activeTicketId}
                             refreshTrigger={refreshGridTrigger}
-                            restaurantId={localStorage.getItem('dine360_restaurant_id') || 'D360-RJY-1997'}
+                            restaurantId={effectiveRestaurantId}
                             tables={tables}
                             tableCarts={tableCarts}
                             onPrintBill={handlePrintBill}
