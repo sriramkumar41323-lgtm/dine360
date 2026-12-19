@@ -231,6 +231,9 @@ export default function TableGrid({
         if (mins < 60) return `${mins} mins`;
         const hrs = Math.floor(mins / 60);
         const remMins = mins % 60;
+        // An order open this long is almost certainly stale and needs checking,
+        // not a normal running table. Label it clearly instead of hiding it.
+        if (hrs >= 12) return `${hrs}h ${remMins}m • Old open order`;
         return `${hrs}h ${remMins}m`;
     };
 

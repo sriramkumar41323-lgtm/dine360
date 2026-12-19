@@ -39,17 +39,12 @@ export default function PaymentScreen({ licenseInfo, onPaymentSuccess, onLogout 
         setCouponError('');
         if (!couponCode.trim()) return;
 
-        const code = couponCode.trim().toUpperCase();
-        if (code === 'DINE500' || code === 'LAUNCH500') {
-            setDiscount(500);
-            setCouponApplied(true);
-        } else if (code === 'SAVE10') {
-            setDiscount(Math.round(basePrice * 0.10));
-            setCouponApplied(true);
-        } else {
-            setCouponError('Invalid promo code.');
-            setCouponApplied(false);
-        }
+        // Promo codes must be verified on the server/payment gateway.
+        // Hardcoded codes in this public app can be read and reused by anyone,
+        // so no discount is applied in the client.
+        setDiscount(0);
+        setCouponApplied(false);
+        setCouponError('Promo codes are verified by Dine360 support. Please contact support to apply an offer.'); 
     };
 
     const handleCompletePayment = async () => {
@@ -263,23 +258,16 @@ export default function PaymentScreen({ licenseInfo, onPaymentSuccess, onLogout 
                             )}
 
                             {paymentMethod === 'card' && (
-                                <div className="w-full space-y-2 p-2">
-                                    <input type="text" placeholder="Card Number (XXXX XXXX XXXX XXXX)" className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs" />
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <input type="text" placeholder="MM/YY" className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs" />
-                                        <input type="password" placeholder="CVV" className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs" />
-                                    </div>
+                                <div className="w-full space-y-2 p-4 text-center">
+                                    <p className="text-xs font-bold text-slate-200">Card payment opens on the secure payment gateway page.</p>
+                                    <p className="text-[11px] text-slate-400">Never enter your card number or CVV inside Dine360. Please pay by UPI, or ask Dine360 support for a secure payment link.</p>
                                 </div>
                             )}
 
                             {paymentMethod === 'netbanking' && (
-                                <div className="w-full p-2 space-y-2">
-                                    <select className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-300">
-                                        <option>HDFC Bank</option>
-                                        <option>ICICI Bank</option>
-                                        <option>State Bank of India (SBI)</option>
-                                        <option>Axis Bank</option>
-                                    </select>
+                                <div className="w-full space-y-2 p-4 text-center">
+                                    <p className="text-xs font-bold text-slate-200">Net banking opens on your bank / payment gateway page.</p>
+                                    <p className="text-[11px] text-slate-400">Never enter bank login details inside Dine360. Please pay by UPI, or ask Dine360 support for a secure payment link.</p>
                                 </div>
                             )}
 
@@ -315,7 +303,7 @@ export default function PaymentScreen({ licenseInfo, onPaymentSuccess, onLogout 
                                         type="text"
                                         value={couponCode}
                                         onChange={(e) => setCouponCode(e.target.value)}
-                                        placeholder="Promo Code (e.g. DINE500)"
+                                        placeholder="Promo Code"
                                         className="flex-1 px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 font-mono uppercase"
                                     />
                                     <button

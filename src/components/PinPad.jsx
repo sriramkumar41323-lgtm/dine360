@@ -7,6 +7,8 @@ export default function PinPad({ onUnlock }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [isShaking, setIsShaking] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockedUntil, setLockedUntil] = useState(0);
 
   const handleAuth = useCallback(async (enteredPin) => {
     setIsLoading(true);
@@ -20,21 +22,24 @@ export default function PinPad({ onUnlock }) {
       } else if (window.electronAPI && window.electronAPI.authenticatePin) {
         response = await window.electronAPI.authenticatePin(enteredPin);
       } else {
-        // Fallback for browser dev mode
-        if (enteredPin === '1234') {
-          response = { success: true, user: { user_id: 1, name: 'Admin', role: 'manager' } };
-        } else if (enteredPin === '5678') {
-          response = { success: true, user: { user_id: 2, name: 'Cashier', role: 'cashier' } };
-        } else {
-          response = { success: false, message: 'Invalid PIN' };
-        }
+        // No hardcoded PINs in the web bundle. PIN login only works in the
+        // desktop app, where PINs are checked against the local database.
+        response = { success: false, message: 'PIN login is available in the Dine360 desktop app.' };
       }
 
       if (response && response.success) {
+        setFailedAttempts(0);
         onUnlock(response.user);
       } else {
+        const attempts = failedAttempts + 1;
+        setFailedAttempts(attempts);
+        if (attempts >= 5) {
+          // Slow down PIN guessing: lock the pad for 30 seconds.
+          setLockedUntil(Date.now() + 30000);
+          setFailedAttempts(0);
+        }
         setIsShaking(true);
-        setErrorMsg(response?.message || 'Invalid PIN');
+        setErrorMsg(attempts >= 5 ? 'Too many wrong PINs. Wait 30 seconds.' : (response?.message || 'Invalid PIN'));
         setTimeout(() => {
           setPin('');
           setIsShaking(false);
@@ -51,16 +56,20 @@ export default function PinPad({ onUnlock }) {
     } finally {
       setIsLoading(false);
     }
-  }, [onUnlock]);
+  }, [onUnlock, failedAttempts]);
 
   const handleKeyPress = useCallback((num) => {
     if (isLoading || pin.length >= 4) return;
+    if (Date.now() < lockedUntil) {
+      setErrorMsg('Too many wrong PINs. Please wait and try again.');
+      return;
+    }
     const newPin = pin + num;
     setPin(newPin);
     if (newPin.length === 4) {
       handleAuth(newPin);
     }
-  }, [pin, isLoading, handleAuth]);
+  }, [pin, isLoading, handleAuth, lockedUntil]);
 
   const handleDelete = useCallback(() => {
     if (isLoading) return;
@@ -130,7 +139,7 @@ export default function PinPad({ onUnlock }) {
           ) : isLoading ? (
             <p className="text-xs font-semibold text-amber-400 animate-pulse">Authenticating...</p>
           ) : (
-            <p className="text-xs text-slate-500">Default PINs: Admin (1234) | Cashier (5678)</p>
+            <p className="text-xs text-slate-500">Use the PIN given by your manager. Do not share it.</p>
           )}
         </div>
 

@@ -4,8 +4,11 @@ import { QRCodeCanvas } from 'qrcode.react';
 
 const DEFAULT_WEBSITE_URL = 'https://royal-spice-website-weld.vercel.app';
 
+const ipcRenderer = typeof window !== 'undefined' && window.require ? window.require('electron').ipcRenderer : null;
+
 const TableManager = ({ restaurantId, onNavigate }) => {
   const [tables, setTables] = useState([]);
+  const [openTickets, setOpenTickets] = useState([]);
   const [tableName, setTableName] = useState('');
   const [capacity, setCapacity] = useState(4);
   const [section, setSection] = useState('Main Dining');
@@ -26,6 +29,69 @@ const TableManager = ({ restaurantId, onNavigate }) => {
 
   // Effective Restaurant ID (strictly isolated per logged-in restaurant)
   const effectiveResId = restaurantId || localStorage.getItem('dine360_restaurant_id') || '';
+
+  // Table status must match the Floor Plan: a table is Occupied when it has an
+  // open ticket/order, even if restaurant_tables.status still says Empty.
+  // (That column is not updated when orders are placed, so it cannot be trusted alone.)
+  const fetchOpenTickets = useCallback(async () => {
+    let loadedTickets = [];
+    try {
+      let res;
+      if (ipcRenderer && ipcRenderer.invoke) {
+        res = await ipcRenderer.invoke('get-open-tickets');
+      } else if (window.electronAPI && window.electronAPI.getOpenTickets) {
+        res = await window.electronAPI.getOpenTickets();
+      }
+      if (res && res.success) loadedTickets = res.tickets || [];
+      else if (Array.isArray(res)) loadedTickets = res;
+      else if (res && Array.isArray(res.tickets)) loadedTickets = res.tickets;
+    } catch (err) {
+      console.warn('Could not load local open tickets:', err);
+    }
+
+    if (effectiveResId) {
+      try {
+        const { data: dbOrders } = await supabase
+          .from('restaurant_orders')
+          .select('*')
+          .eq('restaurant_id', effectiveResId)
+          .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed']);
+        if (dbOrders && dbOrders.length > 0) {
+          loadedTickets = [
+            ...loadedTickets,
+            ...dbOrders.map(o => ({
+              ticket_id: o.id,
+              table_id: o.table_id,
+              table_number: o.table_name,
+              status: 'occupied',
+              created_at: o.created_at
+            }))
+          ];
+        }
+      } catch (err) {
+        console.warn('Could not load QR orders for table status:', err);
+      }
+    }
+    setOpenTickets(loadedTickets);
+  }, [effectiveResId]);
+
+  const getDisplayStatus = useCallback((table) => {
+    const cleanName = String(table.table_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const nameDigits = String(table.table_name || '').replace(/\D+/g, '');
+    const ticket = openTickets.find(t => {
+      if (!t.table_number && !t.table_id) return false;
+      const openName = String(t.table_number || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const openDigits = String(t.table_number || '').replace(/\D+/g, '');
+      return (
+        (t.table_id && String(t.table_id).trim() === String(table.id).trim()) ||
+        (openName && openName === cleanName) ||
+        (nameDigits && openDigits && nameDigits === openDigits)
+      );
+    });
+    if (ticket) return ticket.status === 'bill_printed' ? 'Billed' : 'Occupied';
+    if (String(table.status || '').toLowerCase() === 'reserved') return 'Reserved';
+    return 'Empty';
+  }, [openTickets]);
 
   const fetchRestaurantWebsiteUrl = useCallback(async () => {
     if (!effectiveResId) return;
@@ -82,6 +148,7 @@ const TableManager = ({ restaurantId, onNavigate }) => {
     if (!effectiveResId) return;
     const initTimer = setTimeout(() => {
       fetchTables();
+      fetchOpenTickets();
       fetchRestaurantWebsiteUrl();
     }, 0);
 
@@ -97,11 +164,24 @@ const TableManager = ({ restaurantId, onNavigate }) => {
       })
       .subscribe();
 
+    const ordersChannel = supabase
+      .channel(`table-manager-orders-${effectiveResId}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'restaurant_orders',
+        filter: `restaurant_id=eq.${effectiveResId}`
+      }, () => {
+        fetchOpenTickets();
+      })
+      .subscribe();
+
     return () => {
       clearTimeout(initTimer);
       supabase.removeChannel(channel);
+      supabase.removeChannel(ordersChannel);
     };
-  }, [effectiveResId, fetchTables, fetchRestaurantWebsiteUrl]);
+  }, [effectiveResId, fetchTables, fetchOpenTickets, fetchRestaurantWebsiteUrl]);
 
   const handleSaveWebsiteUrl = async (e) => {
     e.preventDefault();
@@ -359,8 +439,16 @@ const TableManager = ({ restaurantId, onNavigate }) => {
                 
                 <div className="w-full flex justify-between items-center px-2 mt-1">
                   <p className="text-xs text-slate-500 font-medium">Capacity: <span className="text-slate-800 font-bold">{table.seating_capacity}</span></p>
-                  <p className="text-xs font-bold px-2 py-1 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200">
-                    {table.status || 'Empty'}
+                  <p className={`text-xs font-bold px-2 py-1 rounded-full border ${
+                    getDisplayStatus(table) === 'Occupied'
+                      ? 'bg-orange-50 text-orange-700 border-orange-200'
+                      : getDisplayStatus(table) === 'Billed'
+                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                        : getDisplayStatus(table) === 'Reserved'
+                          ? 'bg-purple-50 text-purple-700 border-purple-200'
+                          : 'bg-emerald-50 text-emerald-600 border-emerald-200'
+                  }`}>
+                    {getDisplayStatus(table)}
                   </p>
                 </div>
               </div>

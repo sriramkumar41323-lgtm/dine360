@@ -26,6 +26,7 @@ export default function POS({
     const effectiveRestaurantPhone = propRestaurantPhone || localStorage.getItem('dine360_phone') || '';
     const isManager = currentUser?.role === 'manager';
     const [menuItems, setMenuItems] = useState([]);
+    const [isMenuLoading, setIsMenuLoading] = useState(true);
     const [view, setView] = useState("menu"); // "menu" | "dine-in"
     const [activeCategory, setActiveCategory] = useState("All");
     const [searchQuery, setSearchQuery] = useState("");
@@ -219,8 +220,12 @@ export default function POS({
                         item_id: i.item_id || i.id,
                         price: Number(i.price) || 0
                     }));
-                    setMenuItems(mapped);
-                    return;
+                    if (mapped.length > 0) {
+                        setMenuItems(mapped);
+                        setIsMenuLoading(false);
+                        return;
+                    }
+                    // Cloud menu is empty: fall through to the local SQLite menu below.
                 }
             } catch (err) {
                 console.warn('Error fetching inventory from Supabase:', err);
@@ -233,6 +238,7 @@ export default function POS({
                 if (response && response.success) {
                     setMenuItems((response.items || []).map(i => ({ ...i, id: i.item_id || i.id })));
                 }
+                setIsMenuLoading(false);
             });
             ipcRenderer.send('get-inventory');
         } else if (window.electronAPI?.getInventory) {
@@ -241,10 +247,12 @@ export default function POS({
                 if (res && res.success) {
                     setMenuItems((res.items || []).map(i => ({ ...i, id: i.item_id || i.id })));
                 }
+                setIsMenuLoading(false);
             });
             window.electronAPI.getInventory();
         } else {
             setMenuItems([]);
+            setIsMenuLoading(false);
         }
     }, [effectiveRestaurantId]);
 
@@ -1616,17 +1624,19 @@ export default function POS({
                             ) : (
                                 <div className="flex flex-col items-center justify-center p-12 text-center bg-white rounded-2xl border border-dashed border-gray-200">
                                     <div className="w-16 h-16 rounded-full bg-orange-50 flex items-center justify-center text-3xl mb-3 text-orange-500">
-                                        📦
+                                        {isMenuLoading && !searchQuery ? '⏳' : '📦'}
                                     </div>
                                     <h3 className="text-lg font-bold text-gray-900 mb-1">
-                                        {searchQuery ? 'No Matching Items' : 'Your Menu is Empty'}
+                                        {searchQuery ? 'No Matching Items' : isMenuLoading ? 'Loading Menu...' : 'Your Menu is Empty'}
                                     </h3>
                                     <p className="text-sm text-gray-500 max-w-sm mb-4">
                                         {searchQuery
                                             ? `No menu items found matching "${searchQuery}".`
-                                            : 'No items found in your Supabase inventory. Add items in Inventory Manager or Supabase to begin billing.'}
+                                            : isMenuLoading
+                                                ? 'Please wait. Loading menu items...'
+                                                : 'No items found in your inventory. Add items in Inventory Manager to begin billing.'}
                                     </p>
-                                    {!searchQuery && (
+                                    {!searchQuery && !isMenuLoading && (
                                         <button
                                             onClick={() => onNavigate && onNavigate('inventory')}
                                             className="px-5 py-2.5 bg-orange-600 hover:bg-orange-700 text-white font-bold text-sm rounded-xl transition-all shadow-md cursor-pointer flex items-center gap-2"
