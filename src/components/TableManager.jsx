@@ -57,9 +57,13 @@ const TableManager = ({ restaurantId, onNavigate }) => {
           .eq('restaurant_id', effectiveResId)
           .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed']);
         if (dbOrders && dbOrders.length > 0) {
+          const dineInOrders = dbOrders.filter(o => {
+            const oType = String(o.order_type || 'Dine-In').trim().toLowerCase();
+            return Boolean(o.table_id) && oType !== 'takeaway' && oType !== 'delivery' && oType !== 'pre-order';
+          });
           loadedTickets = [
             ...loadedTickets,
-            ...dbOrders.map(o => ({
+            ...dineInOrders.map(o => ({
               ticket_id: o.id,
               table_id: o.table_id,
               table_number: o.table_name,
@@ -78,7 +82,7 @@ const TableManager = ({ restaurantId, onNavigate }) => {
   const getDisplayStatus = useCallback((table) => {
     const cleanName = String(table.table_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const nameDigits = String(table.table_name || '').replace(/\D+/g, '');
-    const ticket = openTickets.find(t => {
+    const matches = openTickets.filter(t => {
       if (!t.table_number && !t.table_id) return false;
       const openName = String(t.table_number || '').toLowerCase().replace(/[^a-z0-9]/g, '');
       const openDigits = String(t.table_number || '').replace(/\D+/g, '');
@@ -88,7 +92,9 @@ const TableManager = ({ restaurantId, onNavigate }) => {
         (nameDigits && openDigits && nameDigits === openDigits)
       );
     });
-    if (ticket) return ticket.status === 'bill_printed' ? 'Billed' : 'Occupied';
+    if (matches.length > 0) {
+      return matches.some(m => m.status === 'bill_printed') ? 'Bill Printed' : 'Occupied';
+    }
     if (String(table.status || '').toLowerCase() === 'reserved') return 'Reserved';
     return 'Empty';
   }, [openTickets]);
@@ -442,7 +448,7 @@ const TableManager = ({ restaurantId, onNavigate }) => {
                   <p className={`text-xs font-bold px-2 py-1 rounded-full border ${
                     getDisplayStatus(table) === 'Occupied'
                       ? 'bg-orange-50 text-orange-700 border-orange-200'
-                      : getDisplayStatus(table) === 'Billed'
+                      : getDisplayStatus(table) === 'Bill Printed'
                         ? 'bg-blue-50 text-blue-700 border-blue-200'
                         : getDisplayStatus(table) === 'Reserved'
                           ? 'bg-purple-50 text-purple-700 border-purple-200'

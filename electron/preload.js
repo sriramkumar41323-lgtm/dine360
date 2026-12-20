@@ -38,6 +38,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
         return () => ipcRenderer.removeListener('delete-item-response', handler);
     },
     authenticatePin: (pin) => ipcRenderer.invoke('authenticate-pin', pin),
+    getAuthStatus: () => ipcRenderer.invoke('get-auth-status'),
+    setupInitialPins: (payload) => ipcRenderer.invoke('setup-initial-pins', payload),
+    listStaff: () => ipcRenderer.invoke('list-staff'),
+    createStaff: (payload) => ipcRenderer.invoke('create-staff', payload),
+    updateStaffPin: (payload) => ipcRenderer.invoke('update-staff-pin', payload),
+    toggleStaffActive: (payload) => ipcRenderer.invoke('toggle-staff-active', payload),
+    logAuditEvent: (eventData) => ipcRenderer.invoke('log-audit-event', eventData),
+    getAuditLogs: (limit) => ipcRenderer.invoke('get-audit-logs', limit),
+    verifyManagerPin: (pin) => ipcRenderer.invoke('verify-manager-pin', pin),
+    cancelTicket: (payload) => ipcRenderer.invoke('cancel-ticket', payload),
+    saveSetting: (key, value) => ipcRenderer.invoke('save-setting', key, value),
     onAuthenticatePinResponse: (callback) => {
         const handler = (event, response) => callback(response);
         ipcRenderer.on('authenticate-pin-response', handler);

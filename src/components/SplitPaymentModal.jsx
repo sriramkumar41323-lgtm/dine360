@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { calculateBillTotals } from '../utils/taxSettings';
 
 export default function SplitPaymentModal({
     isOpen,
@@ -9,11 +10,35 @@ export default function SplitPaymentModal({
     cgst = 0,
     sgst = 0,
     grandTotal = 0,
+    taxSettings = null,
     activeTicketId = null,
     captain = '',
     onConfirmSettle
 }) {
-    const totalDue = Math.round(grandTotal);
+    const [discountMode, setDiscountMode] = useState('amt'); // 'amt' | 'pct'
+    const [discountInput, setDiscountInput] = useState('');
+
+    const rawItemsSub = (cartItems || []).reduce((s, i) => s + ((Number(i.price ?? i.price_at_time ?? 0)) * (Number(i.qty ?? i.quantity ?? 1))), 0) || subtotal;
+    const rawDisc = parseFloat(discountInput) || 0;
+    const discountAmount = discountMode === 'pct'
+        ? Math.min(rawItemsSub, (rawItemsSub * Math.max(0, Math.min(100, rawDisc))) / 100)
+        : Math.min(rawItemsSub, Math.max(0, rawDisc));
+
+    const computed = cartItems.length > 0
+        ? calculateBillTotals(cartItems, taxSettings, discountAmount)
+        : {
+            subtotal,
+            discountAmount,
+            cgstRate: 2.5,
+            sgstRate: 2.5,
+            cgst,
+            sgst,
+            serviceCharge: 0,
+            roundOff: Math.round(grandTotal) - grandTotal,
+            grandTotal: Math.round(grandTotal)
+        };
+
+    const totalDue = computed.grandTotal;
 
     const [cashAmount, setCashAmount] = useState('');
     const [upiAmount, setUpiAmount] = useState('');
@@ -25,15 +50,21 @@ export default function SplitPaymentModal({
 
     useEffect(() => {
         if (isOpen) {
-            // Default to full cash for fast one-click settlement
+            setDiscountInput('');
+            setDiscountMode('amt');
+            setSelectedCaptain(captain || 'Captain Ramesh');
+        }
+    }, [isOpen, captain]);
+
+    useEffect(() => {
+        if (isOpen) {
             setCashAmount(String(totalDue));
             setUpiAmount('');
             setCardAmount('');
             setOtherAmount('');
             setTipAmount('');
-            setSelectedCaptain(captain || 'Captain Ramesh');
         }
-    }, [isOpen, totalDue, captain]);
+    }, [isOpen, totalDue]);
 
     if (!isOpen) return null;
 
@@ -93,7 +124,17 @@ export default function SplitPaymentModal({
             tip,
             totalTendered,
             changeDue,
-            captain: selectedCaptain
+            captain: selectedCaptain,
+            subtotal: computed.subtotal,
+            discount: computed.discountAmount,
+            cgstRate: computed.cgstRate,
+            sgstRate: computed.sgstRate,
+            cgst: computed.cgst,
+            sgst: computed.sgst,
+            tax: computed.taxTotal ?? (computed.cgst + computed.sgst),
+            serviceCharge: computed.serviceCharge || 0,
+            roundOff: computed.roundOff || 0,
+            grandTotal: totalDue
         };
 
         try {
@@ -129,27 +170,56 @@ export default function SplitPaymentModal({
 
                 <div className="p-6 overflow-y-auto flex-1 space-y-5">
                     {/* Amount Banner */}
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex justify-between items-center">
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-wrap justify-between items-center gap-3">
                         <div>
                             <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Grand Total Due</span>
                             <div className="text-3xl font-black text-slate-900">₹{totalDue.toFixed(2)}</div>
                             <div className="text-xs text-slate-500">
-                                Subtotal: ₹{subtotal.toFixed(2)} + GST: ₹{(cgst + sgst).toFixed(2)} ({cartItems.length} items)
+                                Sub: ₹{computed.subtotal.toFixed(2)}
+                                {computed.discountAmount > 0 ? ` - Disc: ₹${computed.discountAmount.toFixed(2)}` : ''}
+                                {computed.taxTotal > 0 ? ` + GST (${computed.cgstRate + computed.sgstRate}%): ₹${computed.taxTotal.toFixed(2)}` : ''}
+                                {computed.serviceCharge > 0 ? ` + Svc: ₹${computed.serviceCharge.toFixed(2)}` : ''}
+                                {computed.roundOff !== 0 ? ` (Round: ${computed.roundOff > 0 ? '+' : ''}₹${computed.roundOff.toFixed(2)})` : ''}
+                                {' '}• {cartItems.length} items
                             </div>
                         </div>
-                        <div className="text-right">
-                            <span className="text-xs font-bold text-slate-500 block">Captain / Waiter</span>
-                            <select
-                                value={selectedCaptain}
-                                onChange={(e) => setSelectedCaptain(e.target.value)}
-                                className="mt-1 bg-white border border-slate-300 rounded-lg text-xs font-bold py-1.5 px-2.5 text-slate-800 focus:ring-2 focus:ring-orange-500"
-                            >
-                                <option value="Captain Ramesh">Captain Ramesh</option>
-                                <option value="Captain Suresh">Captain Suresh</option>
-                                <option value="Captain Priya">Captain Priya</option>
-                                <option value="Captain Rajesh">Captain Rajesh</option>
-                                <option value="Cashier">Cashier</option>
-                            </select>
+                        <div className="flex items-center gap-3">
+                            <div>
+                                <span className="text-[11px] font-bold text-slate-500 block mb-1">Discount (Optional)</span>
+                                <div className="flex items-center bg-white border border-slate-300 rounded-lg overflow-hidden">
+                                    <button
+                                        type="button"
+                                        onClick={() => setDiscountMode(m => m === 'amt' ? 'pct' : 'amt')}
+                                        className="px-2 py-1.5 bg-slate-100 text-xs font-black text-slate-700 border-r border-slate-300 cursor-pointer"
+                                        title="Switch between ₹ and %"
+                                    >
+                                        {discountMode === 'pct' ? '%' : '₹'}
+                                    </button>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        step="1"
+                                        value={discountInput}
+                                        onChange={(e) => setDiscountInput(e.target.value)}
+                                        placeholder="0"
+                                        className="w-16 px-2 py-1 text-xs font-bold text-slate-900 outline-hidden"
+                                    />
+                                </div>
+                            </div>
+                            <div className="text-right">
+                                <span className="text-xs font-bold text-slate-500 block">Staff / Server</span>
+                                <select
+                                    value={selectedCaptain}
+                                    onChange={(e) => setSelectedCaptain(e.target.value)}
+                                    className="mt-1 bg-white border border-slate-300 rounded-lg text-xs font-bold py-1.5 px-2.5 text-slate-800 focus:ring-2 focus:ring-orange-500"
+                                >
+                                    <option value="Captain Ramesh">Captain Ramesh</option>
+                                    <option value="Captain Suresh">Captain Suresh</option>
+                                    <option value="Captain Priya">Captain Priya</option>
+                                    <option value="Captain Rajesh">Captain Rajesh</option>
+                                    <option value="Cashier">Cashier</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
 

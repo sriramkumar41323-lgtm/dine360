@@ -545,12 +545,6 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                     >
                         🔄 Refresh
                     </button>
-                    <button
-                        onClick={() => onNavigate('lock')}
-                        className="px-4 py-2 rounded-lg border border-red-200 text-sm font-semibold text-red-600 bg-red-50 hover:bg-red-100 transition-all cursor-pointer"
-                    >
-                        🔒 Lock Terminal
-                    </button>
                 </div>
             </header>
 

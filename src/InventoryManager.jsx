@@ -338,12 +338,6 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
                     <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200">
                         {items.length} Menu Items
                     </span>
-                    <button
-                        onClick={() => onNavigate('lock')}
-                        className="px-3 py-1.5 rounded-lg border border-red-200 text-sm font-semibold text-red-600 bg-red-50 hover:bg-red-100 transition-all cursor-pointer"
-                    >
-                        🔒 Lock Terminal
-                    </button>
                 </div>
             </header>
 

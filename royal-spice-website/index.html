@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Royal Spice - Fine Dining & Authentic Indian Cuisine</title>
+    <title>V.K - Menu & Table Booking</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Supabase JS Client -->
@@ -63,15 +63,14 @@
                 <div class="flex items-center space-x-3">
                     <a href="#home" class="flex items-center space-x-2">
                         <span id="nav-brand-name"
-                            class="text-2xl md:text-3xl font-serif font-bold tracking-wider text-gold uppercase">ROYAL
-                            SPICE</span>
+                            class="text-2xl md:text-3xl font-serif font-bold tracking-wider text-gold uppercase transition-opacity duration-200">V.K</span>
                         <span class="text-xs uppercase tracking-widest text-gray-400 hidden sm:inline-block">| Fine
                             Dining</span>
                     </a>
                     <div id="restaurant-status-badge"
-                        class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border border-emerald-500/50 bg-emerald-950/40 text-emerald-400">
-                        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                        <span>Open Now</span>
+                        class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-bold border border-white/15 bg-white/5 text-gray-300 shrink-0">
+                        <span class="w-2 h-2 rounded-full bg-gray-400"></span>
+                        <span>Checking hours...</span>
                     </div>
                 </div>
 
@@ -135,10 +134,10 @@
 
         <div class="relative z-10 max-w-4xl mx-auto px-4 text-center mt-12">
             <span class="inline-block text-gold text-sm md:text-base uppercase tracking-[0.3em] mb-4 font-semibold">
-                Authentic Indian Royal Flavors
+                Authentic Indian Culinary Flavors
             </span>
             <h1 class="text-4xl sm:text-6xl md:text-7xl font-serif font-bold text-white mb-6 leading-tight">
-                Welcome to <span id="hero-brand-name" class="text-gold italic">Royal Spice</span>
+                Welcome to <span id="hero-brand-name" class="text-gold italic transition-opacity duration-200">V.K</span>
             </h1>
             <p class="text-gray-300 text-base sm:text-lg md:text-xl max-w-2xl mx-auto mb-10 font-light leading-relaxed">
                 Experience heritage recipes crafted with aromatic spices, fresh ingredients, and royal hospitality.
@@ -182,12 +181,12 @@
                     <span class="text-gold uppercase tracking-[0.2em] text-sm font-semibold block mb-3">Our
                         Heritage</span>
                     <h2 class="text-3xl sm:text-5xl font-serif font-bold text-white mb-6 leading-tight">
-                        Royal Recipes & <span class="text-gold italic">Timeless Tradition</span>
+                        Signature Recipes & <span class="text-gold italic">Timeless Tradition</span>
                     </h2>
                     <p class="text-gray-300 text-base sm:text-lg mb-6 leading-relaxed font-light">
-                        At <span id="about-brand-name">Royal Spice</span>, we bring centuries-old culinary traditions
+                        At <span id="about-brand-name">V.K</span>, we bring authentic culinary traditions
                         straight to your table. Every dish is crafted with hand-ground spices, fresh farm ingredients,
-                        and authentic passion, served in an exquisite ambiance.
+                        and passion, served in a warm ambiance.
                     </p>
                     <div class="grid grid-cols-2 gap-6 my-8 border-y border-white/10 py-6">
                         <div>
@@ -213,14 +212,18 @@
             <div class="text-center max-w-3xl mx-auto mb-12">
                 <span class="text-gold uppercase tracking-[0.2em] text-sm font-semibold block mb-3">Culinary
                     Masterpieces</span>
-                <h2 id="menu-heading" class="text-3xl sm:text-5xl font-serif font-bold text-white mb-4">Our Signature
-                    Menu</h2>
+                <h2 id="menu-heading" class="text-3xl sm:text-5xl font-serif font-bold text-white mb-4">V.K Menu</h2>
                 <p class="text-gray-400 text-base sm:text-lg font-light">Explore our handcrafted starters, rich gravies,
                     aromatic biryanis, and refreshing beverages.</p>
                 <div id="takeaway-mode-banner"
                     class="mt-5 inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-gold/10 border border-gold/35 text-gold text-xs sm:text-sm font-semibold">
                     <span>🛵</span>
                     <span>Pre-Order Takeaway: Order before leaving home & we'll pack it fresh for pickup!</span>
+                </div>
+                <div id="menu-closed-banner"
+                    class="hidden mt-4 max-w-2xl mx-auto p-3.5 rounded-2xl border border-rose-500/40 bg-rose-950/35 text-rose-200 text-xs sm:text-sm font-medium flex items-center justify-center gap-2.5">
+                    <span>🔴</span>
+                    <span id="menu-closed-text">Currently Closed (Open 11:00 AM – 11:30 PM IST). Ordering is paused until 11:00 AM.</span>
                 </div>
             </div>
 
@@ -368,7 +371,7 @@
             <div class="grid grid-cols-1 md:grid-cols-4 gap-10 mb-12">
                 <div class="space-y-4">
                     <span id="footer-brand-name"
-                        class="text-2xl font-serif font-bold tracking-wider text-gold uppercase">ROYAL SPICE</span>
+                        class="text-2xl font-serif font-bold tracking-wider text-gold uppercase">V.K</span>
                     <p class="text-gray-400 text-sm leading-relaxed font-light">
                         The ultimate destination for authentic Indian fine dining, rich gravies, and royal hospitality.
                     </p>
@@ -387,7 +390,7 @@
                 </div>
             </div>
             <div class="border-t border-white/10 pt-8 text-center text-gray-500 text-xs">
-                &copy; 2026 <span id="footer-copy-name">Royal Spice</span>. Powered by Dine360 POS.
+                &copy; 2026 <span id="footer-copy-name">V.K</span>. Powered by Dine360 POS.
             </div>
         </div>
     </footer>
@@ -431,8 +434,16 @@
                     </select>
                 </div>
                 <div id="cart-drawer-breakdown" class="space-y-1 text-xs text-gray-400"></div>
+                <div id="drawer-pay-note" class="hidden text-[11px] text-emerald-300 bg-emerald-950/35 border border-emerald-500/30 rounded-xl px-3 py-2 flex items-center gap-2">
+                    <span>💵</span>
+                    <span>Payment at pickup counter (Cash / UPI / Card).</span>
+                </div>
+                <div id="drawer-closed-notice" class="hidden text-[11px] text-rose-200 bg-rose-950/45 border border-rose-500/40 rounded-xl px-3 py-2 flex items-center gap-2">
+                    <span>🔴</span>
+                    <span>Restaurant is closed right now (11:00 AM – 11:30 PM IST). Orders reopen at 11:00 AM.</span>
+                </div>
                 <div class="flex justify-between items-center text-base font-bold pt-1">
-                    <span id="cart-drawer-total-label" class="text-gray-300">Total Amount</span>
+                    <span id="cart-drawer-total-label" class="text-gray-300">Estimated Total</span>
                     <span id="cart-drawer-total" class="text-gold text-xl font-serif">₹0.00</span>
                 </div>
                 <button id="drawer-send-btn" onclick="placeOrder(currentTableId, currentResId)"
@@ -459,14 +470,49 @@
             : supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
         let activeMenuItems = [];
+        let isMenuLoaded = false;
         let activeCategoryFilter = 'all';
         let currentTableId = null;
         let currentTableName = null;
         let currentResId = DEFAULT_RESTAURANT_ID;
         let currentRestaurantProfile = null;
+        let isStoreActiveFlag = true;
+        let isRestaurantOpenNow = true;
         let cart = []; // ONLY NEW unsent items: [{ id, item_id, name, price, category, qty }]
         let pastOrders = []; // Active already-sent orders from Supabase restaurant_orders
         let activeReservationsForDate = [];
+
+        function pluralItems(count) {
+            return `${count} item${count === 1 ? '' : 's'}`;
+        }
+
+        function isOpenHoursIST() {
+            const now = new Date();
+            const istTimeStr = now.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour12: false, hour: '2-digit', minute: '2-digit' });
+            const [currHour, currMin] = istTimeStr.split(':').map(Number);
+            const currTotalMins = currHour * 60 + currMin;
+            return currTotalMins >= 660 && currTotalMins <= 1410; // 11:00 AM - 11:30 PM IST
+        }
+
+        function getCartStorageKey() {
+            return `royal_spice_cart_${currentResId || DEFAULT_RESTAURANT_ID}_${currentTableId || 'takeaway'}`;
+        }
+
+        function saveCartToStorage() {
+            try {
+                localStorage.setItem(getCartStorageKey(), JSON.stringify(cart || []));
+            } catch { }
+        }
+
+        function loadCartFromStorage() {
+            try {
+                const raw = localStorage.getItem(getCartStorageKey());
+                const parsed = raw ? JSON.parse(raw) : [];
+                if (Array.isArray(parsed)) {
+                    cart = parsed.filter(i => i && i.id && Number(i.qty) > 0);
+                }
+            } catch { }
+        }
 
         function escapeHtml(str) {
             return String(str ?? '')
@@ -491,6 +537,13 @@
             }
         };
 
+        function setBrandOpacity(visible) {
+            ['nav-brand-name', 'hero-brand-name', 'about-brand-name', 'menu-heading', 'footer-brand-name', 'footer-copy-name'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.style.opacity = visible ? '1' : '0';
+            });
+        }
+
         // 1. Load Restaurant Profile & Branding strictly for currentResId
         async function loadRestaurantProfile() {
             try {
@@ -502,7 +555,8 @@
 
                 if (!error && data) {
                     currentRestaurantProfile = data;
-                    const displayName = data.name || 'Royal Spice';
+                    if (data.is_active === false) isStoreActiveFlag = false;
+                    const displayName = data.name || 'V.K';
                     document.title = `${displayName} - Menu & Table Booking`;
 
                     const navBrand = document.getElementById('nav-brand-name');
@@ -537,6 +591,9 @@
                 }
             } catch (err) {
                 console.warn('Error loading restaurant profile:', err);
+            } finally {
+                setBrandOpacity(true);
+                updateTableDisplayLabels();
             }
         }
 
@@ -568,7 +625,7 @@
 
         function updateTableDisplayLabels() {
             const label = currentTableName || (currentTableId ? `Table ${currentTableId}` : 'Dine-In');
-            const brand = currentRestaurantProfile?.name ? currentRestaurantProfile.name.toUpperCase() : 'ROYAL SPICE';
+            const brand = currentRestaurantProfile?.name ? currentRestaurantProfile.name.toUpperCase() : 'V.K';
 
             const navTitle = document.getElementById('dinein-nav-title');
             const navBadge = document.getElementById('dinein-location-badge');
@@ -599,6 +656,7 @@
 
                 if (!error && data) {
                     activeMenuItems = data;
+                    isMenuLoaded = true;
                     renderCategoryTabs(activeMenuItems);
                     renderMenuCards();
                     return;
@@ -609,6 +667,7 @@
             }
 
             activeMenuItems = [];
+            isMenuLoaded = true;
             renderCategoryTabs([]);
             renderMenuCards();
         }
@@ -787,6 +846,16 @@
             const menuGrid = document.getElementById('menu-grid');
             if (!menuGrid) return;
 
+            if (!isMenuLoaded) {
+                menuGrid.innerHTML = `
+                    <div class="col-span-full flex flex-col items-center justify-center py-16 text-gray-400">
+                        <div class="animate-spin text-3xl text-gold mb-3">⏳</div>
+                        <p class="text-sm">Loading live menu...</p>
+                    </div>
+                `;
+                return;
+            }
+
             const filtered = activeCategoryFilter === 'all'
                 ? activeMenuItems
                 : activeMenuItems.filter(item => normalizeCat(item.category) === activeCategoryFilter);
@@ -796,7 +865,7 @@
                     <div class="col-span-full text-center py-16 text-gray-400 bg-cardBg/40 border border-white/5 rounded-2xl">
                         <div class="text-4xl mb-3">🍽️</div>
                         <h4 class="text-2xl font-serif text-white mb-2">Menu Coming Soon</h4>
-                        <p class="text-sm">No active dishes found for restaurant <span class="text-gold font-mono">${escapeHtml(currentResId)}</span>.</p>
+                        <p class="text-sm">No dishes are available in this category right now. Please check back shortly.</p>
                     </div>
                 `;
                 return;
@@ -862,7 +931,7 @@
             if (navContainer) {
                 navContainer.innerHTML = `
                     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between h-20">
-                        <span id="dinein-nav-title" class="text-lg md:text-2xl font-serif font-bold text-gold truncate pr-3">ROYAL SPICE — Table</span>
+                        <span id="dinein-nav-title" class="text-lg md:text-2xl font-serif font-bold text-gold truncate pr-3">V.K — Table</span>
                         <div id="dinein-location-badge" class="bg-emerald-500/20 text-emerald-300 px-3.5 py-1.5 rounded-full text-xs font-semibold border border-emerald-500/40 flex items-center gap-2 shrink-0">
                             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
                             <span>🍽️ Dine-In</span>
@@ -895,12 +964,14 @@
             const nameInput = document.getElementById('order-customer-name');
             const phoneInput = document.getElementById('order-customer-phone');
             const pickupWrap = document.getElementById('pickup-eta-wrap');
+            const payNote = document.getElementById('drawer-pay-note');
 
             if (drawerTitle) drawerTitle.textContent = 'Your Takeaway Cart';
             if (drawerLabel) drawerLabel.textContent = '🛵 Pre-Order Takeaway • Pickup at Counter';
             if (nameInput) nameInput.placeholder = 'Your Name (Required)*';
             if (phoneInput) phoneInput.placeholder = 'Phone Number (Required)*';
             if (pickupWrap) pickupWrap.classList.remove('hidden');
+            if (payNote) payNote.classList.remove('hidden');
 
             try {
                 const savedCustomer = JSON.parse(localStorage.getItem('royal_spice_takeaway_customer') || 'null');
@@ -951,7 +1022,10 @@
             const newQty = cart.reduce((sum, item) => sum + item.qty, 0);
             const newAmt = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
             const past = getPastOrderedSummary();
-            const grandTotal = past.totalAmount + newAmt;
+            const combinedSubtotal = past.totalAmount + newAmt;
+            const estCgst = combinedSubtotal * 0.025;
+            const estSgst = combinedSubtotal * 0.025;
+            const estGrandTotal = combinedSubtotal + estCgst + estSgst;
             const combinedQty = past.totalQty + newQty;
 
             const counter = document.getElementById('cart-item-count');
@@ -970,11 +1044,11 @@
 
             if (counter) {
                 if (past.totalQty > 0 && newQty > 0) {
-                    counter.innerText = `${past.totalQty} ordered + ${newQty} new • Total ₹${grandTotal.toFixed(2)}`;
+                    counter.innerText = `${past.totalQty} ordered + ${newQty} new • ₹${combinedSubtotal.toFixed(2)} (+GST)`;
                 } else if (past.totalQty > 0) {
-                    counter.innerText = `${past.totalQty} item${past.totalQty === 1 ? '' : 's'} ordered • Total ₹${grandTotal.toFixed(2)}`;
+                    counter.innerText = `${pluralItems(past.totalQty)} ordered • ₹${combinedSubtotal.toFixed(2)} (+GST)`;
                 } else {
-                    counter.innerText = `${newQty} item${newQty === 1 ? '' : 's'} • ₹${newAmt.toFixed(2)}`;
+                    counter.innerText = `${pluralItems(newQty)} • ₹${newAmt.toFixed(2)}`;
                 }
             }
 
@@ -988,49 +1062,72 @@
             }
 
             if (sendBtn) {
-                sendBtn.disabled = newQty === 0;
-                if (newQty > 0) {
-                    sendBtn.innerHTML = `<i class="fa-solid fa-bell-concierge"></i> Send (${newQty})`;
-                } else if (past.totalQty > 0) {
-                    sendBtn.innerHTML = `<i class="fa-solid fa-check"></i> Sent ✓`;
+                if (!isRestaurantOpenNow) {
+                    sendBtn.disabled = true;
+                    sendBtn.innerHTML = `<i class="fa-solid fa-clock"></i> Closed (11 AM)`;
                 } else {
-                    sendBtn.innerHTML = `<i class="fa-solid fa-bell-concierge"></i> Send Order`;
+                    sendBtn.disabled = newQty === 0;
+                    if (newQty > 0) {
+                        sendBtn.innerHTML = `<i class="fa-solid fa-bell-concierge"></i> ${currentTableId ? `Send (${newQty})` : `Order (${newQty})`}`;
+                    } else if (past.totalQty > 0) {
+                        sendBtn.innerHTML = `<i class="fa-solid fa-check"></i> Sent ✓`;
+                    } else {
+                        sendBtn.innerHTML = `<i class="fa-solid fa-bell-concierge"></i> ${currentTableId ? 'Send Order' : 'Order Takeaway'}`;
+                    }
                 }
             }
 
             if (drawerTotalLabel) {
-                drawerTotalLabel.textContent = past.totalQty > 0
-                    ? (currentTableId ? 'Running Table Total' : 'Total Takeaway Amount')
-                    : 'Total Amount';
+                drawerTotalLabel.textContent = combinedSubtotal > 0 ? 'Estimated Total (incl. 5% GST)' : 'Estimated Total';
             }
             if (drawerTotal) {
-                drawerTotal.innerText = `₹${grandTotal.toFixed(2)}`;
+                drawerTotal.innerText = `₹${estGrandTotal.toFixed(2)}`;
             }
             if (drawerBreakdown) {
+                let rowsHtml = '';
                 if (past.totalQty > 0) {
-                    drawerBreakdown.innerHTML = `
+                    rowsHtml += `
                         <div class="flex justify-between">
-                            <span>Already Ordered (${past.totalQty} items)</span>
+                            <span>Already Ordered (${pluralItems(past.totalQty)})</span>
                             <span class="text-emerald-400 font-semibold">₹${past.totalAmount.toFixed(2)}</span>
                         </div>
-                        ${newQty > 0 ? `
-                        <div class="flex justify-between">
-                            <span>New Items to Send (${newQty} items)</span>
-                            <span class="text-gold font-semibold">₹${newAmt.toFixed(2)}</span>
-                        </div>` : ''}
                     `;
-                } else {
-                    drawerBreakdown.innerHTML = '';
                 }
+                if (newQty > 0) {
+                    rowsHtml += `
+                        <div class="flex justify-between">
+                            <span>${past.totalQty > 0 ? 'New Items' : 'Items Subtotal'} (${pluralItems(newQty)})</span>
+                            <span class="text-gold font-semibold">₹${newAmt.toFixed(2)}</span>
+                        </div>
+                    `;
+                }
+                if (combinedSubtotal > 0) {
+                    rowsHtml += `
+                        <div class="flex justify-between pt-1 border-t border-white/10">
+                            <span>CGST (2.5%)</span>
+                            <span>₹${estCgst.toFixed(2)}</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span>SGST (2.5%)</span>
+                            <span>₹${estSgst.toFixed(2)}</span>
+                        </div>
+                    `;
+                }
+                drawerBreakdown.innerHTML = rowsHtml;
             }
             if (drawerSendBtn) {
                 const actionWord = currentTableId ? 'Send' : 'Order Takeaway:';
-                drawerSendBtn.disabled = newQty === 0;
-                drawerSendBtn.innerHTML = newQty > 0
-                    ? `<i class="fa-solid fa-bell-concierge"></i> ${actionWord} ${newQty} Item${newQty === 1 ? '' : 's'} (₹${newAmt.toFixed(2)})`
-                    : (past.totalQty > 0
-                        ? `<i class="fa-solid fa-check"></i> All Items Sent (Add More Above)`
-                        : `<i class="fa-solid fa-bell-concierge"></i> Add Items to Order`);
+                if (!isRestaurantOpenNow) {
+                    drawerSendBtn.disabled = true;
+                    drawerSendBtn.innerHTML = `<i class="fa-solid fa-clock"></i> Closed — Opens 11:00 AM IST`;
+                } else {
+                    drawerSendBtn.disabled = newQty === 0;
+                    drawerSendBtn.innerHTML = newQty > 0
+                        ? `<i class="fa-solid fa-bell-concierge"></i> ${actionWord} ${pluralItems(newQty)} (₹${newAmt.toFixed(2)} + GST)`
+                        : (past.totalQty > 0
+                            ? `<i class="fa-solid fa-check"></i> All Items Sent (Add More Above)`
+                            : `<i class="fa-solid fa-bell-concierge"></i> Add Items to Order`);
+                }
             }
 
             renderMenuCards();
@@ -1062,7 +1159,7 @@
                     <div class="space-y-2.5">
                         <div class="flex items-center justify-between px-1">
                             <span class="text-[11px] font-bold uppercase tracking-wider text-gold">🆕 New Items (Not Sent Yet)</span>
-                            <span class="text-[11px] text-gray-400">${cart.reduce((s, i) => s + i.qty, 0)} items</span>
+                            <span class="text-[11px] text-gray-400">${pluralItems(cart.reduce((s, i) => s + i.qty, 0))}</span>
                         </div>
                         ${cart.map(item => `
                             <div class="flex items-center justify-between gap-3 bg-black/60 border border-gold/40 rounded-xl p-3.5">
@@ -1142,6 +1239,7 @@
                 });
             }
 
+            saveCartToStorage();
             updateCartSummaryUI();
             showToast(`${item.name} added to cart!`, 'info');
         };
@@ -1154,11 +1252,13 @@
             if (cart[idx].qty <= 0) {
                 cart.splice(idx, 1);
             }
+            saveCartToStorage();
             updateCartSummaryUI();
         };
 
         window.removeFromCart = function (itemId) {
             cart = cart.filter(c => String(c.id) !== String(itemId));
+            saveCartToStorage();
             updateCartSummaryUI();
         };
 
@@ -1185,6 +1285,12 @@
 
         // 6. Place Order directly into Supabase restaurant_orders table
         window.placeOrder = async function (tableId, resId) {
+            if (!isRestaurantOpenNow) {
+                openCartDrawer();
+                showToast('Restaurant is currently closed (11:00 AM – 11:30 PM IST). Ordering reopens at 11:00 AM.', 'error');
+                return;
+            }
+
             if (cart.length === 0) {
                 showToast('Please add at least one item to your cart.', 'error');
                 return;
@@ -1281,8 +1387,10 @@
             closeCartDrawer();
             showToast(isTakeaway ? '🛵 Pre-Order Takeaway Sent!' : '🎉 New Order Sent to Cashier!', 'success');
             cart = [];
+            saveCartToStorage();
             await loadPastTableOrders();
             const updatedPast = getPastOrderedSummary();
+            const estWithGst = updatedPast.totalAmount * 1.05;
 
             const modal = document.createElement('div');
             modal.className = 'fixed inset-0 z-[10000] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4';
@@ -1298,9 +1406,13 @@
                     : `Your new items for <strong>${escapeHtml(labelName)}</strong> have been sent. You can view all ordered items & running bill in <strong>My Orders</strong> below.`}
                     </p>
                     <div class="p-3 bg-emerald-950/40 rounded-xl border border-emerald-500/30 text-xs text-emerald-300 mb-3 flex items-center justify-between">
-                        <span>${isTakeaway ? 'Takeaway Total' : 'Running Table Total'} (${updatedPast.totalQty} items):</span>
-                        <strong class="text-gold text-sm">₹${updatedPast.totalAmount.toFixed(2)}</strong>
+                        <span>${isTakeaway ? 'Est. Total incl. 5% GST' : 'Running Total incl. 5% GST'} (${pluralItems(updatedPast.totalQty)}):</span>
+                        <strong class="text-gold text-sm">₹${estWithGst.toFixed(2)}</strong>
                     </div>
+                    ${isTakeaway ? `
+                    <div class="p-2.5 bg-white/5 rounded-xl border border-white/10 text-xs text-emerald-300 mb-3">
+                        💵 Pay at pickup counter (Cash / UPI / Card)
+                    </div>` : ''}
                     <div class="p-3 bg-white/5 rounded-xl border border-white/10 text-xs text-amber-300 mb-5 flex items-center justify-center gap-2">
                         <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
                         <span>${isTakeaway ? 'Sent to POS Delivery / Packing Desk' : 'Awaiting Cashier KOT Approval'}</span>
@@ -1350,18 +1462,73 @@
         };
 
         // 8. Open / Closed Status Checker strictly for currentResId
-        async function checkRestaurantOpenStatus() {
+        function applyOpenClosedUI(isOpen, brandName) {
+            isRestaurantOpenNow = Boolean(isOpen);
+            const displayBrand = brandName || currentRestaurantProfile?.name || 'Our Restaurant';
+
             const statusBadge = document.getElementById('restaurant-status-badge');
             const statusBanner = document.getElementById('res-status-banner');
+            const menuClosedBanner = document.getElementById('menu-closed-banner');
+            const menuClosedText = document.getElementById('menu-closed-text');
+            const drawerClosedNotice = document.getElementById('drawer-closed-notice');
+            const pickupSelect = document.getElementById('order-pickup-eta');
 
-            const now = new Date();
-            const istTimeStr = now.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour12: false, hour: '2-digit', minute: '2-digit' });
-            const [currHour, currMin] = istTimeStr.split(':').map(Number);
-            const currTotalMins = currHour * 60 + currMin;
-            const isOpenHours = currTotalMins >= 660 && currTotalMins <= 1410;
+            if (statusBadge) {
+                if (isRestaurantOpenNow) {
+                    statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-bold border border-emerald-500/50 bg-emerald-950/40 text-emerald-400 shrink-0';
+                    statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>🟢 Open Now</span>`;
+                } else {
+                    statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-bold border border-rose-500/50 bg-rose-950/40 text-rose-400 shrink-0';
+                    statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>🔴 Closed • Opens 11 AM</span>`;
+                }
+            }
 
+            if (menuClosedBanner) {
+                menuClosedBanner.classList.toggle('hidden', isRestaurantOpenNow);
+                if (menuClosedText) {
+                    menuClosedText.textContent = `${displayBrand} is currently closed (Open 11:00 AM – 11:30 PM IST). Ordering is paused until 11:00 AM — you can browse the menu or book a table below.`;
+                }
+            }
+
+            if (drawerClosedNotice) {
+                drawerClosedNotice.classList.toggle('hidden', isRestaurantOpenNow);
+            }
+
+            if (pickupSelect) {
+                pickupSelect.disabled = !isRestaurantOpenNow;
+                pickupSelect.classList.toggle('opacity-50', !isRestaurantOpenNow);
+                pickupSelect.classList.toggle('cursor-not-allowed', !isRestaurantOpenNow);
+            }
+
+            if (statusBanner) {
+                if (isRestaurantOpenNow) {
+                    statusBanner.className = 'mb-6 p-4 rounded-xl border border-emerald-500/40 bg-emerald-950/20 text-emerald-300 text-xs sm:text-sm flex items-center gap-3';
+                    statusBanner.innerHTML = `
+                        <span class="text-xl">🟢</span>
+                        <div>
+                            <strong class="font-bold text-white block">${escapeHtml(displayBrand)} is Open Now!</strong>
+                            <span>Dine-in & Takeaway service is live (11:00 AM – 11:30 PM IST). Book your table in advance below.</span>
+                        </div>
+                    `;
+                } else {
+                    statusBanner.className = 'mb-6 p-4 rounded-xl border border-amber-500/40 bg-amber-950/30 text-amber-200 text-xs sm:text-sm flex items-center gap-3';
+                    statusBanner.innerHTML = `
+                        <span class="text-xl">🔴</span>
+                        <div>
+                            <strong class="font-bold text-amber-300 block">${escapeHtml(displayBrand)} is Currently Closed</strong>
+                            <span>Kitchen operates 11:00 AM – 11:30 PM IST. You can still reserve a table for upcoming open hours!</span>
+                        </div>
+                    `;
+                }
+            }
+
+            updateCartSummaryUI();
+        }
+
+        async function checkRestaurantOpenStatus() {
+            const isOpenHours = isOpenHoursIST();
             let isStoreActive = true;
-            let brandName = currentRestaurantProfile?.name || 'Our Restaurant';
+            let brandName = currentRestaurantProfile?.name || 'V.K';
             try {
                 const { data } = await activeSupabase
                     .from('restaurants')
@@ -1370,46 +1537,15 @@
                     .maybeSingle();
 
                 if (data) {
-                    if (data.is_active === false) isStoreActive = false;
+                    isStoreActive = data.is_active !== false;
                     if (data.name) brandName = data.name;
                 }
             } catch (err) {
                 console.warn('Restaurant status check fallback:', err);
             }
 
-            const isOpen = isOpenHours && isStoreActive;
-
-            if (statusBadge) {
-                if (isOpen) {
-                    statusBadge.className = 'hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border border-emerald-500/50 bg-emerald-950/40 text-emerald-400';
-                    statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>🟢 Open Now (11:00 AM - 11:30 PM)</span>`;
-                } else {
-                    statusBadge.className = 'hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border border-rose-500/50 bg-rose-950/40 text-rose-400';
-                    statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>🔴 Currently Closed</span>`;
-                }
-            }
-
-            if (statusBanner) {
-                if (isOpen) {
-                    statusBanner.className = 'mb-6 p-4 rounded-xl border border-emerald-500/40 bg-emerald-950/20 text-emerald-300 text-xs sm:text-sm flex items-center gap-3';
-                    statusBanner.innerHTML = `
-                        <span class="text-xl">🟢</span>
-                        <div>
-                            <strong class="font-bold text-white block">${escapeHtml(brandName)} is Open Now!</strong>
-                            <span>Dine-in service is live (11:00 AM – 11:30 PM). Book your table in advance below with guaranteed time slots.</span>
-                        </div>
-                    `;
-                } else {
-                    statusBanner.className = 'mb-6 p-4 rounded-xl border border-amber-500/40 bg-amber-950/30 text-amber-200 text-xs sm:text-sm flex items-center gap-3';
-                    statusBanner.innerHTML = `
-                        <span class="text-xl">🔴</span>
-                        <div>
-                            <strong class="font-bold text-amber-300 block">${escapeHtml(brandName)} is Currently Closed for Walk-ins</strong>
-                            <span>Dine-in operates 11:00 AM – 11:30 PM IST. You can still reserve your table for upcoming hours!</span>
-                        </div>
-                    `;
-                }
-            }
+            isStoreActiveFlag = isStoreActive;
+            applyOpenClosedUI(isOpenHours && isStoreActive, brandName);
         }
 
         // 9. Dynamic Table Loader strictly scoped to currentResId
@@ -1687,7 +1823,7 @@
                 return;
             }
 
-            const brandName = currentRestaurantProfile?.name || 'Royal Spice';
+            const brandName = currentRestaurantProfile?.name || 'V.K';
             const cleanPhone = phone.replace(/\D/g, '');
             const timeRangeFormatted = `${formatTime12(startTime)} - ${formatTime12(endTime)}`;
             const whatsappMessage = `Hello *${name}*, your table reservation at *${brandName}* is confirmed!%0A%0A*Table:* ${tableId}%0A*Date:* ${bookingDate}%0A*Time Range:* ${timeRangeFormatted}%0A%0AThank you for booking with us!`;
@@ -1709,15 +1845,29 @@
         window.addEventListener('DOMContentLoaded', async () => {
             const urlParams = new URLSearchParams(window.location.search);
             currentTableId = urlParams.get('table_id') || null;
-            currentResId = urlParams.get('res_id') || DEFAULT_RESTAURANT_ID;
+            const paramResId = urlParams.get('res_id');
+            currentResId = paramResId || DEFAULT_RESTAURANT_ID;
 
-            await loadRestaurantProfile();
+            // Hide default V.K brand briefly only if another restaurant (?res_id=...) is opened
+            if (paramResId && paramResId !== DEFAULT_RESTAURANT_ID) {
+                setBrandOpacity(false);
+            }
+
+            // Apply IST open/closed state synchronously BEFORE any await so status never flashes green
+            applyOpenClosedUI(isOpenHoursIST(), 'V.K');
+
+            // Restore persisted cart items across reloads
+            loadCartFromStorage();
 
             if (currentTableId) {
                 transformToDineInMenu(currentTableId, currentResId);
-                await loadTableInfo(currentTableId);
             } else {
                 initTakeawayMode(currentResId);
+            }
+
+            await loadRestaurantProfile();
+            if (currentTableId) {
+                await loadTableInfo(currentTableId);
             }
 
             await loadDynamicMenu(currentTableId, currentResId);
@@ -1736,6 +1886,9 @@
             if (resEndTime) resEndTime.value = '13:15';
 
             await checkRestaurantOpenStatus();
+            setInterval(() => {
+                applyOpenClosedUI(isOpenHoursIST() && isStoreActiveFlag, currentRestaurantProfile?.name || 'V.K');
+            }, 60000);
             await loadTablesIntoSelect();
             if (resDate && resDate.value) {
                 await fetchDateReservations(resDate.value);

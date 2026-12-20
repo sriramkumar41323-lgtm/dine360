@@ -10,7 +10,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Ensure data directory exists in OS User Data folder for production
-const dataDir = app ? app.getPath('userData') : path.join(__dirname, '../data');
+const dataDir = process.env.DINE360_DATA_DIR || (app ? app.getPath('userData') : path.join(__dirname, '../data'));
 if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
 }
@@ -24,272 +24,279 @@ const db = new sqlite3.Database(dbPath, (err) => {
     }
 });
 
-export function runMigrations(callback) {
-    db.get('PRAGMA user_version', (err, row) => {
-        if (err) {
-            console.error('Failed to query PRAGMA user_version:', err);
-            if (callback) callback(err);
-            return;
-        }
-
-        const currentVersion = row ? (row.user_version || 0) : 0;
-        console.log(`Current SQLite PRAGMA user_version: ${currentVersion}`);
-
-        db.serialize(() => {
-            // Version 0 -> 1 Migration: Baseline tables & default seed data
-            if (currentVersion < 1) {
-                console.log('Executing SQLite Schema Migration [Version 0 -> 1]...');
-
-                db.run('BEGIN TRANSACTION');
-
-                // 1. inventory table
-                db.run(`
-                    CREATE TABLE IF NOT EXISTS inventory (
-                        item_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        name TEXT NOT NULL,
-                        price REAL NOT NULL,
-                        category TEXT NOT NULL,
-                        type TEXT NOT NULL
-                    )
-                `);
-
-                // 2. tickets table
-                db.run(`
-                    CREATE TABLE IF NOT EXISTS tickets (
-                        ticket_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        order_type TEXT NOT NULL,
-                        table_number TEXT,
-                        subtotal REAL NOT NULL,
-                        tax REAL NOT NULL,
-                        grand_total REAL NOT NULL,
-                        payment_method TEXT DEFAULT 'Cash',
-                        status TEXT DEFAULT 'paid',
-                        total_paid REAL DEFAULT 0,
-                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-                    )
-                `);
-
-                // 3. ticket_items junction table
-                db.run(`
-                    CREATE TABLE IF NOT EXISTS ticket_items (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        ticket_id INTEGER NOT NULL,
-                        item_id INTEGER NOT NULL,
-                        quantity INTEGER NOT NULL,
-                        price_at_time REAL NOT NULL,
-                        kot_printed INTEGER DEFAULT 0,
-                        FOREIGN KEY (ticket_id) REFERENCES tickets(ticket_id) ON DELETE CASCADE,
-                        FOREIGN KEY (item_id) REFERENCES inventory(item_id)
-                    )
-                `);
-
-                // 4. users table
-                db.run(`
-                    CREATE TABLE IF NOT EXISTS users (
-                        user_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        name TEXT NOT NULL,
-                        pin_hash TEXT NOT NULL,
-                        role TEXT CHECK(role IN ('manager', 'cashier')) NOT NULL
-                    )
-                `);
-
-                // 5. app_settings table
-                db.run(`
-                    CREATE TABLE IF NOT EXISTS app_settings (
-                        key TEXT PRIMARY KEY,
-                        value TEXT
-                    )
-                `);
-
-                // Seed default menu items into inventory table if empty
-                db.get('SELECT COUNT(*) AS count FROM inventory', (seedErr, seedRow) => {
-                    if (!seedErr && seedRow && seedRow.count === 0) {
-                        const seedItems = [
-                            { id: 1, name: "Paneer Tikka", price: 280, category: "Starters", type: "veg" },
-                            { id: 2, name: "Chicken 65", price: 320, category: "Starters", type: "non-veg" },
-                            { id: 3, name: "Butter Chicken", price: 450, category: "Main Course", type: "non-veg" },
-                            { id: 4, name: "Dal Makhani", price: 290, category: "Main Course", type: "veg" },
-                            { id: 5, name: "Hyderabadi Dum Biryani", price: 380, category: "Biryanis", type: "non-veg" },
-                            { id: 6, name: "Veg Pulao", price: 250, category: "Biryanis", type: "veg" },
-                            { id: 7, name: "Garlic Naan", price: 60, category: "Breads", type: "veg" },
-                            { id: 8, name: "Tandoori Roti", price: 40, category: "Breads", type: "veg" },
-                            { id: 9, name: "Fresh Lime Soda", price: 90, category: "Beverages", type: "veg" },
-                            { id: 10, name: "Mango Lassi", price: 120, category: "Beverages", type: "veg" }
-                        ];
-
-                        const stmt = db.prepare('INSERT INTO inventory (item_id, name, price, category, type) VALUES (?, ?, ?, ?, ?)');
-                        seedItems.forEach(item => {
-                            stmt.run(item.id, item.name, item.price, item.category, item.type);
-                        });
-                        stmt.finalize();
-                        console.log('Seeded default inventory items.');
-                    }
-                });
-
-                // Seed default users if empty
-                db.get('SELECT COUNT(*) AS count FROM users', (userErr, userRow) => {
-                    if (!userErr && userRow && userRow.count === 0) {
-                        const adminPinHash = crypto.createHash('sha256').update('1234').digest('hex');
-                        const cashierPinHash = crypto.createHash('sha256').update('5678').digest('hex');
-
-                        const stmt = db.prepare('INSERT INTO users (name, pin_hash, role) VALUES (?, ?, ?)');
-                        stmt.run('Admin', adminPinHash, 'manager');
-                        stmt.run('Cashier', cashierPinHash, 'cashier');
-                        stmt.finalize();
-                        console.log('Seeded default users into SQLite: Admin (manager, PIN: 1234), Cashier (cashier, PIN: 5678).');
-                    }
-                });
-
-                // Update PRAGMA user_version = 1
-                db.run('PRAGMA user_version = 1', (verErr) => {
-                    if (verErr) {
-                        db.run('ROLLBACK');
-                        console.error('Failed to set PRAGMA user_version = 1:', verErr);
-                        if (callback) callback(verErr);
-                        return;
-                    }
-                    db.run('COMMIT', (commitErr) => {
-                        if (commitErr) {
-                            console.error('Failed to commit migration transaction:', commitErr);
-                            if (callback) callback(commitErr);
-                            return;
-                        }
-                        console.log('Migration [Version 0 -> 1] committed successfully. PRAGMA user_version updated to 1.');
-                    });
-                });
-            }
-
-            // Version 1 -> 2 Migration: Ensure app_settings table exists and update PRAGMA user_version = 2
-            if (currentVersion < 2) {
-                console.log('Executing SQLite Schema Migration [Version 1 -> 2]...');
-                db.run('BEGIN TRANSACTION');
-                db.run(`
-                    CREATE TABLE IF NOT EXISTS app_settings (
-                        key TEXT PRIMARY KEY,
-                        value TEXT
-                    )
-                `);
-                db.run('PRAGMA user_version = 2', (verErr) => {
-                    if (verErr) {
-                        db.run('ROLLBACK');
-                        console.error('Failed to set PRAGMA user_version = 2:', verErr);
-                        return;
-                    }
-                    db.run('COMMIT', (commitErr) => {
-                        if (commitErr) {
-                            console.error('Failed to commit migration [Version 1 -> 2]:', commitErr);
-                            return;
-                        }
-                        console.log('Migration [Version 1 -> 2] committed successfully. PRAGMA user_version updated to 2.');
-                    });
-                });
-            }
-
-            // Version 2 -> 3 Migration: Add status, total_paid, and table_number columns to tickets table
-            if (currentVersion < 3) {
-                console.log('Executing SQLite Schema Migration [Version 2 -> 3]...');
-                db.run('BEGIN TRANSACTION');
-                db.run("ALTER TABLE tickets ADD COLUMN status TEXT DEFAULT 'paid'", () => { });
-                db.run("ALTER TABLE tickets ADD COLUMN total_paid REAL DEFAULT 0", () => { });
-                db.run("ALTER TABLE tickets ADD COLUMN table_number TEXT", () => { });
-                db.run('PRAGMA user_version = 3', (verErr) => {
-                    if (verErr) {
-                        db.run('ROLLBACK');
-                        console.error('Failed to set PRAGMA user_version = 3:', verErr);
-                        return;
-                    }
-                    db.run('COMMIT', (commitErr) => {
-                        if (commitErr) {
-                            console.error('Failed to commit migration [Version 2 -> 3]:', commitErr);
-                            return;
-                        }
-                        console.log('Migration [Version 2 -> 3] committed successfully. PRAGMA user_version updated to 3.');
-                    });
-                });
-            }
-
-            // Version 3 -> 4 Migration: Add kot_printed column to ticket_items table
-            if (currentVersion < 4) {
-                console.log('Executing SQLite Schema Migration [Version 3 -> 4]...');
-                db.run('BEGIN TRANSACTION');
-                db.run("ALTER TABLE ticket_items ADD COLUMN kot_printed INTEGER DEFAULT 0", () => { });
-                db.run('PRAGMA user_version = 4', (verErr) => {
-                    if (verErr) {
-                        db.run('ROLLBACK');
-                        console.error('Failed to set PRAGMA user_version = 4:', verErr);
-                        return;
-                    }
-                    db.run('COMMIT', (commitErr) => {
-                        if (commitErr) {
-                            console.error('Failed to commit migration [Version 3 -> 4]:', commitErr);
-                            return;
-                        }
-                        console.log('Migration [Version 3 -> 4] committed successfully. PRAGMA user_version updated to 4.');
-                    });
-                });
-            }
-
-            // Version 4 -> 5 Migration: Add subscriptions_payments table for offline/online payment logging
-            if (currentVersion < 5) {
-                console.log('Executing SQLite Schema Migration [Version 4 -> 5]...');
-                db.run('BEGIN TRANSACTION');
-                db.run(`
-                    CREATE TABLE IF NOT EXISTS subscriptions_payments (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        plan_name TEXT NOT NULL,
-                        amount REAL NOT NULL,
-                        payment_method TEXT DEFAULT 'UPI',
-                        transaction_id TEXT,
-                        validity_days INTEGER NOT NULL,
-                        status TEXT DEFAULT 'completed',
-                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-                    )
-                `);
-                db.run('PRAGMA user_version = 5', (verErr) => {
-                    if (verErr) {
-                        db.run('ROLLBACK');
-                        console.error('Failed to set PRAGMA user_version = 5:', verErr);
-                        return;
-                    }
-                    db.run('COMMIT', (commitErr) => {
-                        if (commitErr) {
-                            console.error('Failed to commit migration [Version 4 -> 5]:', commitErr);
-                            return;
-                        }
-                        console.log('Migration [Version 4 -> 5] committed successfully. PRAGMA user_version updated to 5.');
-                    });
-                });
-            }
-
-            // Version 5 -> 6 Migration: Store item_name & category in ticket_items and captain in tickets
-            if (currentVersion < 6) {
-                console.log('Executing SQLite Schema Migration [Version 5 -> 6]...');
-                db.run('BEGIN TRANSACTION');
-                db.run("ALTER TABLE ticket_items ADD COLUMN item_name TEXT", () => { });
-                db.run("ALTER TABLE ticket_items ADD COLUMN category TEXT", () => { });
-                db.run("ALTER TABLE tickets ADD COLUMN captain TEXT", () => { });
-                db.run('PRAGMA user_version = 6', (verErr) => {
-                    if (verErr) {
-                        db.run('ROLLBACK');
-                        console.error('Failed to set PRAGMA user_version = 6:', verErr);
-                        return;
-                    }
-                    db.run('COMMIT', (commitErr) => {
-                        if (commitErr) {
-                            console.error('Failed to commit migration [Version 5 -> 6]:', commitErr);
-                            return;
-                        }
-                        console.log('Migration [Version 5 -> 6] committed successfully. PRAGMA user_version updated to 6.');
-                    });
-                });
-            }
-
-            db.get('PRAGMA user_version', (finalErr, finalRow) => {
-                const finalVer = finalRow ? finalRow.user_version : currentVersion;
-                if (callback) callback(finalErr, finalVer);
-            });
+const dbRunAsync = (sql, params = []) =>
+    new Promise((resolve, reject) => {
+        db.run(sql, params, function (err) {
+            if (err) reject(err);
+            else resolve(this);
         });
     });
+
+const dbGetAsync = (sql, params = []) =>
+    new Promise((resolve, reject) => {
+        db.get(sql, params, (err, row) => {
+            if (err) reject(err);
+            else resolve(row);
+        });
+    });
+
+const dbExecAddColumn = async (sql) => {
+    try {
+        await dbRunAsync(sql);
+    } catch (err) {
+        if (!/duplicate column name/i.test(err?.message || '')) {
+            throw err;
+        }
+    }
+};
+
+async function runTransactionStep(versionLabel, fn) {
+    await dbRunAsync('BEGIN TRANSACTION');
+    try {
+        await fn();
+        await dbRunAsync('COMMIT');
+        console.log(`Migration [${versionLabel}] committed successfully.`);
+    } catch (err) {
+        try {
+            await dbRunAsync('ROLLBACK');
+        } catch (rbErr) {
+            console.warn(`Rollback warning for [${versionLabel}]:`, rbErr?.message || rbErr);
+        }
+        throw err;
+    }
+}
+
+let migrationInFlight = false;
+let migrationWaiters = [];
+
+async function executeMigrationsSequential() {
+    const row = await dbGetAsync('PRAGMA user_version');
+    const currentVersion = row ? (row.user_version || 0) : 0;
+    console.log(`Current SQLite PRAGMA user_version: ${currentVersion}`);
+
+    // Version 0 -> 1 Migration: Baseline tables & default seed data
+    if (currentVersion < 1) {
+        console.log('Executing SQLite Schema Migration [Version 0 -> 1]...');
+        await runTransactionStep('Version 0 -> 1', async () => {
+            await dbRunAsync(`
+                CREATE TABLE IF NOT EXISTS inventory (
+                    item_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    price REAL NOT NULL,
+                    category TEXT NOT NULL,
+                    type TEXT NOT NULL
+                )
+            `);
+            await dbRunAsync(`
+                CREATE TABLE IF NOT EXISTS tickets (
+                    ticket_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    order_type TEXT NOT NULL,
+                    table_number TEXT,
+                    subtotal REAL NOT NULL,
+                    tax REAL NOT NULL,
+                    grand_total REAL NOT NULL,
+                    payment_method TEXT DEFAULT 'Cash',
+                    status TEXT DEFAULT 'paid',
+                    total_paid REAL DEFAULT 0,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            `);
+            await dbRunAsync(`
+                CREATE TABLE IF NOT EXISTS ticket_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ticket_id INTEGER NOT NULL,
+                    item_id INTEGER NOT NULL,
+                    quantity INTEGER NOT NULL,
+                    price_at_time REAL NOT NULL,
+                    kot_printed INTEGER DEFAULT 0,
+                    FOREIGN KEY (ticket_id) REFERENCES tickets(ticket_id) ON DELETE CASCADE,
+                    FOREIGN KEY (item_id) REFERENCES inventory(item_id)
+                )
+            `);
+            await dbRunAsync(`
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    pin_hash TEXT NOT NULL,
+                    role TEXT CHECK(role IN ('manager', 'cashier')) NOT NULL
+                )
+            `);
+            await dbRunAsync(`
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT
+                )
+            `);
+
+            const seedRow = await dbGetAsync('SELECT COUNT(*) AS count FROM inventory');
+            if (seedRow && seedRow.count === 0) {
+                const seedItems = [
+                    { id: 1, name: "Paneer Tikka", price: 280, category: "Starters", type: "veg" },
+                    { id: 2, name: "Chicken 65", price: 320, category: "Starters", type: "non-veg" },
+                    { id: 3, name: "Butter Chicken", price: 450, category: "Main Course", type: "non-veg" },
+                    { id: 4, name: "Dal Makhani", price: 290, category: "Main Course", type: "veg" },
+                    { id: 5, name: "Hyderabadi Dum Biryani", price: 380, category: "Biryanis", type: "non-veg" },
+                    { id: 6, name: "Veg Pulao", price: 250, category: "Biryanis", type: "veg" },
+                    { id: 7, name: "Garlic Naan", price: 60, category: "Breads", type: "veg" },
+                    { id: 8, name: "Tandoori Roti", price: 40, category: "Breads", type: "veg" },
+                    { id: 9, name: "Fresh Lime Soda", price: 90, category: "Beverages", type: "veg" },
+                    { id: 10, name: "Mango Lassi", price: 120, category: "Beverages", type: "veg" }
+                ];
+                for (const item of seedItems) {
+                    await dbRunAsync(
+                        'INSERT INTO inventory (item_id, name, price, category, type) VALUES (?, ?, ?, ?, ?)',
+                        [item.id, item.name, item.price, item.category, item.type]
+                    );
+                }
+                console.log('Seeded default inventory items.');
+            }
+
+            // Note: Do NOT seed default PINs (e.g. 1234 / 5678) on fresh installs.
+            // First-run setup prompts the owner to create Manager and Cashier PINs.
+            await dbRunAsync('PRAGMA user_version = 1');
+        });
+    }
+
+    // Version 1 -> 2 Migration: Ensure app_settings table exists and update PRAGMA user_version = 2
+    if (currentVersion < 2) {
+        console.log('Executing SQLite Schema Migration [Version 1 -> 2]...');
+        await runTransactionStep('Version 1 -> 2', async () => {
+            await dbRunAsync(`
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT
+                )
+            `);
+            await dbRunAsync('PRAGMA user_version = 2');
+        });
+    }
+
+    // Version 2 -> 3 Migration: Add status, total_paid, and table_number columns to tickets table
+    if (currentVersion < 3) {
+        console.log('Executing SQLite Schema Migration [Version 2 -> 3]...');
+        await runTransactionStep('Version 2 -> 3', async () => {
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN status TEXT DEFAULT 'paid'");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN total_paid REAL DEFAULT 0");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN table_number TEXT");
+            await dbRunAsync('PRAGMA user_version = 3');
+        });
+    }
+
+    // Version 3 -> 4 Migration: Add kot_printed column to ticket_items table
+    if (currentVersion < 4) {
+        console.log('Executing SQLite Schema Migration [Version 3 -> 4]...');
+        await runTransactionStep('Version 3 -> 4', async () => {
+            await dbExecAddColumn("ALTER TABLE ticket_items ADD COLUMN kot_printed INTEGER DEFAULT 0");
+            await dbRunAsync('PRAGMA user_version = 4');
+        });
+    }
+
+    // Version 4 -> 5 Migration: Add subscriptions_payments table for offline/online payment logging
+    if (currentVersion < 5) {
+        console.log('Executing SQLite Schema Migration [Version 4 -> 5]...');
+        await runTransactionStep('Version 4 -> 5', async () => {
+            await dbRunAsync(`
+                CREATE TABLE IF NOT EXISTS subscriptions_payments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    plan_name TEXT NOT NULL,
+                    amount REAL NOT NULL,
+                    payment_method TEXT DEFAULT 'UPI',
+                    transaction_id TEXT,
+                    validity_days INTEGER NOT NULL,
+                    status TEXT DEFAULT 'completed',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            `);
+            await dbRunAsync('PRAGMA user_version = 5');
+        });
+    }
+
+    // Version 5 -> 6 Migration: Store item_name & category in ticket_items and captain in tickets
+    if (currentVersion < 6) {
+        console.log('Executing SQLite Schema Migration [Version 5 -> 6]...');
+        await runTransactionStep('Version 5 -> 6', async () => {
+            await dbExecAddColumn("ALTER TABLE ticket_items ADD COLUMN item_name TEXT");
+            await dbExecAddColumn("ALTER TABLE ticket_items ADD COLUMN category TEXT");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN captain TEXT");
+            await dbRunAsync('PRAGMA user_version = 6');
+        });
+    }
+
+    // Version 6 -> 7 Migration: Support 'captain' role, staff is_active/created_at, and audit_logs table
+    if (currentVersion < 7) {
+        console.log('Executing SQLite Schema Migration [Version 6 -> 7]...');
+        await runTransactionStep('Version 6 -> 7', async () => {
+            await dbRunAsync(`
+                CREATE TABLE IF NOT EXISTS users_v7 (
+                    user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    pin_hash TEXT NOT NULL,
+                    role TEXT CHECK(role IN ('manager', 'cashier', 'captain')) NOT NULL,
+                    is_active INTEGER DEFAULT 1,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            `);
+            await dbRunAsync(`
+                INSERT INTO users_v7 (user_id, name, pin_hash, role, is_active)
+                SELECT user_id, name, pin_hash, role, 1 FROM users
+            `);
+            await dbRunAsync('DROP TABLE IF EXISTS users');
+            await dbRunAsync('ALTER TABLE users_v7 RENAME TO users');
+            await dbRunAsync(`
+                CREATE TABLE IF NOT EXISTS audit_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    restaurant_id TEXT,
+                    staff_id INTEGER,
+                    staff_name TEXT NOT NULL,
+                    staff_role TEXT,
+                    action TEXT NOT NULL,
+                    details TEXT,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            `);
+            await dbRunAsync('CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC)');
+            await dbRunAsync("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('auto_lock_minutes', '5')");
+            await dbRunAsync("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('auto_login_enabled', 'false')");
+            await dbRunAsync('PRAGMA user_version = 7');
+        });
+    }
+
+    // Version 7 -> 8 Migration: Persist per-bill tax rates, round-off, discount, service charge & cancel audit columns
+    if (currentVersion < 8) {
+        console.log('Executing SQLite Schema Migration [Version 7 -> 8]...');
+        await runTransactionStep('Version 7 -> 8', async () => {
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN cgst_rate REAL DEFAULT 2.5");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN sgst_rate REAL DEFAULT 2.5");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN round_off REAL DEFAULT 0");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN discount REAL DEFAULT 0");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN service_charge REAL DEFAULT 0");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN cancel_reason TEXT");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN cancelled_by TEXT");
+            await dbRunAsync('PRAGMA user_version = 8');
+        });
+    }
+
+    const finalRow = await dbGetAsync('PRAGMA user_version');
+    return finalRow ? finalRow.user_version : currentVersion;
+}
+
+export function runMigrations(callback) {
+    if (callback) migrationWaiters.push(callback);
+    if (migrationInFlight) return;
+
+    migrationInFlight = true;
+    executeMigrationsSequential()
+        .then((finalVer) => {
+            migrationInFlight = false;
+            const waiters = migrationWaiters.splice(0);
+            waiters.forEach((cb) => cb(null, finalVer));
+        })
+        .catch((err) => {
+            migrationInFlight = false;
+            console.error('SQLite migration failed:', err);
+            const waiters = migrationWaiters.splice(0);
+            waiters.forEach((cb) => cb(err));
+        });
 }
 
 // Auto-run migration on module load
@@ -311,6 +318,11 @@ export function saveTicket(orderData, callback) {
     const payment_method = safeData.paymentMethod || safeData.payment_method || 'Cash';
     const status = safeData.status || 'paid';
     const captain = safeData.captain || null;
+    const cgst_rate = safeData.cgstRate !== undefined ? Number(safeData.cgstRate) : 2.5;
+    const sgst_rate = safeData.sgstRate !== undefined ? Number(safeData.sgstRate) : 2.5;
+    const round_off = Number(safeData.roundOff || 0);
+    const discount = Number(safeData.discount || 0);
+    const service_charge = Number(safeData.serviceCharge || 0);
     const total_paid = safeData.totalPaid !== undefined ? Number(safeData.totalPaid) : (safeData.total_paid !== undefined ? Number(safeData.total_paid) : (status === 'open' ? 0 : grand_total));
     const items = safeData.cartItems || safeData.items || [];
 
@@ -318,11 +330,11 @@ export function saveTicket(orderData, callback) {
         db.run('BEGIN TRANSACTION');
 
         const insertTicketSql = `
-            INSERT INTO tickets (order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid, captain)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO tickets (order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid, captain, cgst_rate, sgst_rate, round_off, discount, service_charge)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `;
 
-        db.run(insertTicketSql, [order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid, captain], function (err) {
+        db.run(insertTicketSql, [order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid, captain, cgst_rate, sgst_rate, round_off, discount, service_charge], function (err) {
             if (err) {
                 db.run('ROLLBACK');
                 return callback(err);
@@ -507,13 +519,410 @@ export function deleteInventoryItem(itemId, callback) {
     });
 }
 
-export function authenticateUser(pin, callback) {
-    const pinHash = crypto.createHash('sha256').update(String(pin)).digest('hex');
-    const sql = 'SELECT user_id, name, role FROM users WHERE pin_hash = ?';
-    db.get(sql, [pinHash], (err, row) => {
+const PIN_REGEX = /^\d{4,6}$/;
+const MAX_PIN_ATTEMPTS = 5;
+const PIN_LOCK_MS = 30 * 1000;
+
+function hashPinScrypt(pin) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(String(pin), salt, 32).toString('hex');
+    return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPinAgainstHash(pin, storedHash) {
+    const cleanPin = String(pin || '');
+    const stored = String(storedHash || '');
+    if (!stored) return false;
+
+    if (stored.startsWith('scrypt$')) {
+        const parts = stored.split('$');
+        if (parts.length !== 3) return false;
+        const [, salt, hexHash] = parts;
+        const derivedBuf = crypto.scryptSync(cleanPin, salt, 32);
+        const storedBuf = Buffer.from(hexHash, 'hex');
+        if (derivedBuf.length !== storedBuf.length) return false;
+        return crypto.timingSafeEqual(derivedBuf, storedBuf);
+    }
+
+    // Legacy SHA-256 fallback for pre-existing local databases until staff changes PIN
+    const shaHex = crypto.createHash('sha256').update(cleanPin).digest('hex');
+    const a = Buffer.from(shaHex, 'hex');
+    const b = Buffer.from(stored, 'hex');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+}
+
+export function logAuditEvent(eventData, callback) {
+    const safe = eventData || {};
+    const action = String(safe.action || 'unknown');
+    const staffName = String(safe.staff_name || 'System');
+    const staffRole = safe.staff_role ? String(safe.staff_role) : null;
+    const staffId = safe.staff_id ? Number(safe.staff_id) : null;
+    const details = typeof safe.details === 'string' ? safe.details : JSON.stringify(safe.details || {});
+
+    const insertRow = (restId) => {
+        db.run(
+            `INSERT INTO audit_logs (restaurant_id, staff_id, staff_name, staff_role, action, details) VALUES (?, ?, ?, ?, ?, ?)`,
+            [restId || null, staffId, staffName, staffRole, action, details],
+            function (err) {
+                if (callback) {
+                    if (err) return callback(err);
+                    callback(null, { success: true, id: this.lastID });
+                }
+            }
+        );
+    };
+
+    if (safe.restaurant_id) {
+        insertRow(safe.restaurant_id);
+    } else {
+        getSetting('restaurant_id', (err, rId) => {
+            insertRow(err ? null : rId);
+        });
+    }
+}
+
+export function getAuditLogs(limit = 100, callback) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    db.all(
+        `SELECT id, restaurant_id, staff_id, staff_name, staff_role, action, details, created_at FROM audit_logs ORDER BY id DESC LIMIT ?`,
+        [safeLimit],
+        (err, rows) => {
+            if (err) return callback(err);
+            callback(null, rows || []);
+        }
+    );
+}
+
+export function getAuthStatus(callback) {
+    db.all('SELECT user_id, role, is_active FROM users', [], (err, rows) => {
         if (err) return callback(err);
-        if (!row) return callback(null, null);
-        callback(null, row);
+        const list = rows || [];
+        const activeManagers = list.filter(u => u.role === 'manager' && u.is_active !== 0);
+        const activeStaff = list.filter(u => u.is_active !== 0);
+        db.all("SELECT key, value FROM app_settings WHERE key IN ('auto_lock_minutes', 'pin_failed_attempts', 'pin_locked_until')", [], (sErr, sRows) => {
+            if (sErr) return callback(sErr);
+            const settings = {};
+            (sRows || []).forEach(r => { settings[r.key] = r.value; });
+            const lockedUntil = Number(settings.pin_locked_until || 0);
+            const now = Date.now();
+            callback(null, {
+                hasUsers: list.length > 0 && activeManagers.length > 0,
+                userCount: list.length,
+                activeStaffCount: activeStaff.length,
+                autoLockMinutes: Math.max(1, Number(settings.auto_lock_minutes || 5)),
+                failedAttempts: Number(settings.pin_failed_attempts || 0),
+                lockedUntil: lockedUntil > now ? lockedUntil : 0
+            });
+        });
+    });
+}
+
+export function setupInitialPins(payload, callback) {
+    const {
+        managerName = 'Owner / Manager',
+        managerPin,
+        cashierName = 'Cashier',
+        cashierPin
+    } = payload || {};
+
+    if (!PIN_REGEX.test(String(managerPin || ''))) {
+        return callback(null, { success: false, error: 'Manager PIN must be 4 to 6 digits.' });
+    }
+    if (!PIN_REGEX.test(String(cashierPin || ''))) {
+        return callback(null, { success: false, error: 'Cashier PIN must be 4 to 6 digits.' });
+    }
+    if (String(managerPin) === String(cashierPin)) {
+        return callback(null, { success: false, error: 'Manager PIN and Cashier PIN must be different.' });
+    }
+
+    db.get('SELECT COUNT(*) AS count FROM users', [], (err, row) => {
+        if (err) return callback(err);
+        if (row && row.count > 0) {
+            return callback(null, { success: false, error: 'Initial PINs are already configured.' });
+        }
+
+        const mName = String(managerName || 'Owner / Manager').trim() || 'Owner / Manager';
+        const cName = String(cashierName || 'Cashier').trim() || 'Cashier';
+        const mHash = hashPinScrypt(managerPin);
+        const cHash = hashPinScrypt(cashierPin);
+
+        db.serialize(() => {
+            db.run('BEGIN TRANSACTION');
+            const stmt = db.prepare('INSERT INTO users (name, pin_hash, role, is_active) VALUES (?, ?, ?, 1)');
+            stmt.run(mName, mHash, 'manager');
+            stmt.run(cName, cHash, 'cashier');
+            stmt.finalize((fErr) => {
+                if (fErr) {
+                    db.run('ROLLBACK');
+                    return callback(fErr);
+                }
+                db.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('auto_login_enabled', 'false')");
+                db.run("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('auto_lock_minutes', '5')");
+                db.run('COMMIT', (cErr) => {
+                    if (cErr) return callback(cErr);
+                    logAuditEvent({
+                        staff_name: mName,
+                        staff_role: 'manager',
+                        action: 'initial_pin_setup',
+                        details: `Configured initial Manager (${mName}) and Cashier (${cName}) PINs`
+                    }, () => {
+                        callback(null, { success: true });
+                    });
+                });
+            });
+        });
+    });
+}
+
+export function authenticateUser(pin, callback) {
+    const cleanPin = String(pin || '');
+    db.all("SELECT key, value FROM app_settings WHERE key IN ('pin_failed_attempts', 'pin_locked_until')", [], (sErr, sRows) => {
+        if (sErr) return callback(sErr);
+        const settings = {};
+        (sRows || []).forEach(r => { settings[r.key] = r.value; });
+
+        const now = Date.now();
+        const lockedUntil = Number(settings.pin_locked_until || 0);
+        if (lockedUntil > now) {
+            const waitSecs = Math.ceil((lockedUntil - now) / 1000);
+            return callback(null, {
+                success: false,
+                lockedUntil,
+                message: `Too many wrong PINs. Wait ${waitSecs} seconds.`
+            });
+        }
+
+        db.all('SELECT user_id, name, pin_hash, role, is_active FROM users WHERE is_active = 1', [], (err, users) => {
+            if (err) return callback(err);
+
+            if (!users || users.length === 0) {
+                return callback(null, {
+                    success: false,
+                    needsSetup: true,
+                    message: 'No active staff PINs configured. Complete initial setup first.'
+                });
+            }
+
+            const matched = users.find(u => verifyPinAgainstHash(cleanPin, u.pin_hash));
+            if (matched) {
+                db.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_failed_attempts', '0')");
+                db.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_locked_until', '0')");
+                const safeUser = { user_id: matched.user_id, name: matched.name, role: matched.role };
+                logAuditEvent({
+                    staff_id: matched.user_id,
+                    staff_name: matched.name,
+                    staff_role: matched.role,
+                    action: 'login',
+                    details: `${matched.name} (${matched.role}) unlocked POS via PIN`
+                }, () => {
+                    callback(null, { success: true, user: safeUser });
+                });
+                return;
+            }
+
+            const prevFails = Number(settings.pin_failed_attempts || 0);
+            const nextFails = prevFails + 1;
+            if (nextFails >= MAX_PIN_ATTEMPTS) {
+                const lockExpiry = now + PIN_LOCK_MS;
+                db.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_failed_attempts', '0')");
+                db.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_locked_until', ?)", [String(lockExpiry)]);
+                logAuditEvent({
+                    staff_name: 'Unknown',
+                    staff_role: 'unauthenticated',
+                    action: 'pin_lockout',
+                    details: '5 consecutive wrong PIN attempts — terminal locked for 30 seconds'
+                }, () => {
+                    callback(null, {
+                        success: false,
+                        lockedUntil: lockExpiry,
+                        message: 'Too many wrong PINs. Wait 30 seconds.'
+                    });
+                });
+            } else {
+                db.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pin_failed_attempts', ?)", [String(nextFails)]);
+                callback(null, {
+                    success: false,
+                    failedAttempts: nextFails,
+                    message: `Invalid PIN (${nextFails}/${MAX_PIN_ATTEMPTS} attempts)`
+                });
+            }
+        });
+    });
+}
+
+export function listStaff(callback) {
+    db.all('SELECT user_id, name, role, is_active, created_at FROM users ORDER BY user_id ASC', [], (err, rows) => {
+        if (err) return callback(err);
+        callback(null, rows || []);
+    });
+}
+
+export function createStaff(payload, callback) {
+    const { name, role, pin, actor } = payload || {};
+    const cleanName = String(name || '').trim();
+    const cleanRole = String(role || '').toLowerCase();
+    const cleanPin = String(pin || '');
+
+    if (!cleanName) return callback(null, { success: false, error: 'Staff name is required.' });
+    if (!['manager', 'cashier'].includes(cleanRole)) {
+        return callback(null, { success: false, error: 'Role must be manager or cashier.' });
+    }
+    if (!PIN_REGEX.test(cleanPin)) {
+        return callback(null, { success: false, error: 'PIN must be 4 to 6 digits.' });
+    }
+
+    db.all('SELECT user_id, pin_hash FROM users WHERE is_active = 1', [], (err, existing) => {
+        if (err) return callback(err);
+        if ((existing || []).some(u => verifyPinAgainstHash(cleanPin, u.pin_hash))) {
+            return callback(null, { success: false, error: 'This PIN is already used by another active staff member.' });
+        }
+
+        const hash = hashPinScrypt(cleanPin);
+        db.run('INSERT INTO users (name, pin_hash, role, is_active) VALUES (?, ?, ?, 1)', [cleanName, hash, cleanRole], function (insErr) {
+            if (insErr) return callback(insErr);
+            const newId = this.lastID;
+            logAuditEvent({
+                staff_id: actor?.user_id,
+                staff_name: actor?.name || 'Manager',
+                staff_role: actor?.role || 'manager',
+                action: 'staff_created',
+                details: `Added ${cleanName} (${cleanRole})`
+            }, () => {
+                callback(null, { success: true, user_id: newId });
+            });
+        });
+    });
+}
+
+export function updateStaffPin(payload, callback) {
+    const { userId, newPin, actor } = payload || {};
+    const cleanPin = String(newPin || '');
+    if (!PIN_REGEX.test(cleanPin)) {
+        return callback(null, { success: false, error: 'PIN must be 4 to 6 digits.' });
+    }
+
+    db.all('SELECT user_id, name, role, pin_hash FROM users WHERE is_active = 1', [], (err, existing) => {
+        if (err) return callback(err);
+        if ((existing || []).some(u => Number(u.user_id) !== Number(userId) && verifyPinAgainstHash(cleanPin, u.pin_hash))) {
+            return callback(null, { success: false, error: 'This PIN is already used by another active staff member.' });
+        }
+
+        db.get('SELECT user_id, name, role FROM users WHERE user_id = ?', [userId], (uErr, targetUser) => {
+            if (uErr) return callback(uErr);
+            if (!targetUser) return callback(null, { success: false, error: 'Staff member not found.' });
+
+            const hash = hashPinScrypt(cleanPin);
+            db.run('UPDATE users SET pin_hash = ? WHERE user_id = ?', [hash, userId], function (updErr) {
+                if (updErr) return callback(updErr);
+                logAuditEvent({
+                    staff_id: actor?.user_id,
+                    staff_name: actor?.name || 'Manager',
+                    staff_role: actor?.role || 'manager',
+                    action: 'pin_change',
+                    details: `Updated PIN for ${targetUser.name} (${targetUser.role})`
+                }, () => {
+                    callback(null, { success: true });
+                });
+            });
+        });
+    });
+}
+
+export function toggleStaffActive(payload, callback) {
+    const { userId, isActive, actor } = payload || {};
+    const activeInt = isActive ? 1 : 0;
+
+    db.all('SELECT user_id, name, role, is_active FROM users', [], (err, rows) => {
+        if (err) return callback(err);
+        const target = (rows || []).find(u => Number(u.user_id) === Number(userId));
+        if (!target) return callback(null, { success: false, error: 'Staff member not found.' });
+
+        if (!activeInt && target.role === 'manager') {
+            const otherActiveManagers = (rows || []).filter(u => u.role === 'manager' && u.is_active === 1 && Number(u.user_id) !== Number(userId));
+            if (otherActiveManagers.length === 0) {
+                return callback(null, { success: false, error: 'Cannot disable the last active Manager.' });
+            }
+        }
+
+        db.run('UPDATE users SET is_active = ? WHERE user_id = ?', [activeInt, userId], function (updErr) {
+            if (updErr) return callback(updErr);
+            logAuditEvent({
+                staff_id: actor?.user_id,
+                staff_name: actor?.name || 'Manager',
+                staff_role: actor?.role || 'manager',
+                action: 'staff_status_change',
+                details: `${activeInt ? 'Enabled' : 'Disabled'} ${target.name} (${target.role})`
+            }, () => {
+                callback(null, { success: true });
+            });
+        });
+    });
+}
+
+export function verifyManagerPin(pin, callback) {
+    const cleanPin = String(pin || '');
+    db.all("SELECT user_id, name, pin_hash, role FROM users WHERE is_active = 1 AND role = 'manager'", [], (err, managers) => {
+        if (err) return callback(err);
+        const matched = (managers || []).find(m => verifyPinAgainstHash(cleanPin, m.pin_hash));
+        if (!matched) {
+            return callback(null, { success: false, error: 'Invalid Manager PIN.' });
+        }
+        callback(null, {
+            success: true,
+            manager: { user_id: matched.user_id, name: matched.name, role: matched.role }
+        });
+    });
+}
+
+export function cancelTicket(payload, callback) {
+    const { ticketId, reason, managerPin, initiatedBy, tableLabel, amount } = payload || {};
+    const cleanReason = String(reason || '').trim();
+    if (!cleanReason) {
+        return callback(null, { success: false, error: 'Cancellation reason is mandatory.' });
+    }
+
+    verifyManagerPin(managerPin, (pinErr, pinRes) => {
+        if (pinErr) return callback(pinErr);
+        if (!pinRes?.success) {
+            return callback(null, { success: false, error: pinRes?.error || 'Manager PIN is required.' });
+        }
+
+        const mgr = pinRes.manager;
+        const finishAuditAndReturn = () => {
+            logAuditEvent({
+                staff_id: initiatedBy?.user_id || mgr.user_id,
+                staff_name: initiatedBy?.name || mgr.name,
+                staff_role: initiatedBy?.role || mgr.role,
+                action: 'bill_cancelled',
+                details: `Voided ${tableLabel || (ticketId ? `Ticket #${ticketId}` : 'Order')} (₹${Number(amount || 0).toFixed(2)}) | Approved by Manager: ${mgr.name} | Reason: ${cleanReason}`
+            }, () => {
+                callback(null, { success: true, manager: mgr });
+            });
+        };
+
+        if (!ticketId) {
+            finishAuditAndReturn();
+            return;
+        }
+
+        db.run(
+            `UPDATE tickets SET status = 'cancelled', cancel_reason = ?, cancelled_by = ? WHERE ticket_id = ?`,
+            [cleanReason, mgr.name, ticketId],
+            function (updErr) {
+                if (updErr) return callback(updErr);
+                finishAuditAndReturn();
+            }
+        );
+    });
+}
+
+export function saveSetting(key, value, callback) {
+    db.run('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [String(key), String(value)], function (err) {
+        if (callback) {
+            if (err) return callback(err);
+            callback(null, { success: true });
+        }
     });
 }
 
@@ -571,6 +980,11 @@ export function getOpenTickets(callback) {
             t.subtotal,
             t.tax,
             t.grand_total,
+            t.cgst_rate,
+            t.sgst_rate,
+            t.round_off,
+            t.discount,
+            t.service_charge,
             t.payment_method,
             t.status,
             t.total_paid,
@@ -665,6 +1079,11 @@ export function updateOpenTicket(ticketId, updatedData, callback) {
     const items = safeData.cartItems || safeData.items || [];
     const tableNumber = safeData.tableNumber || safeData.table_number || null;
     const status = safeData.status || null;
+    const cgstRate = safeData.cgstRate !== undefined ? Number(safeData.cgstRate) : null;
+    const sgstRate = safeData.sgstRate !== undefined ? Number(safeData.sgstRate) : null;
+    const roundOff = safeData.roundOff !== undefined ? Number(safeData.roundOff) : null;
+    const discount = safeData.discount !== undefined ? Number(safeData.discount) : null;
+    const serviceCharge = safeData.serviceCharge !== undefined ? Number(safeData.serviceCharge) : null;
 
     db.serialize(() => {
         db.run('BEGIN TRANSACTION');
@@ -675,11 +1094,16 @@ export function updateOpenTicket(ticketId, updatedData, callback) {
                 tax = COALESCE(?, tax),
                 grand_total = COALESCE(?, grand_total),
                 table_number = COALESCE(?, table_number),
-                status = COALESCE(?, status)
+                status = COALESCE(?, status),
+                cgst_rate = COALESCE(?, cgst_rate),
+                sgst_rate = COALESCE(?, sgst_rate),
+                round_off = COALESCE(?, round_off),
+                discount = COALESCE(?, discount),
+                service_charge = COALESCE(?, service_charge)
             WHERE ticket_id = ? AND (status = 'open' OR status = 'bill_printed')
         `;
 
-        db.run(updateSql, [subtotal, tax, grand_total, tableNumber, status, ticketId], function (err) {
+        db.run(updateSql, [subtotal, tax, grand_total, tableNumber, status, cgstRate, sgstRate, roundOff, discount, serviceCharge, ticketId], function (err) {
             if (err) {
                 db.run('ROLLBACK');
                 return callback(err);
@@ -738,21 +1162,59 @@ export function updateOpenTicket(ticketId, updatedData, callback) {
     });
 }
 
-export function closeTicket(ticketId, paymentMethod, callback) {
+export function closeTicket(ticketId, paymentArg, callback) {
     let payMethod = 'Cash';
     let cb = callback;
-    if (typeof paymentMethod === 'function') {
-        cb = paymentMethod;
-    } else if (typeof paymentMethod === 'string' && paymentMethod.trim().length > 0) {
-        payMethod = paymentMethod;
+    let totalsPatch = null;
+
+    if (typeof paymentArg === 'function') {
+        cb = paymentArg;
+    } else if (typeof paymentArg === 'string' && paymentArg.trim().length > 0) {
+        payMethod = paymentArg;
+    } else if (paymentArg && typeof paymentArg === 'object') {
+        payMethod = paymentArg.paymentMethod || 'Cash';
+        totalsPatch = paymentArg;
     }
 
-    const sql = `
-        UPDATE tickets
-        SET status = 'paid', payment_method = ?, total_paid = grand_total
-        WHERE ticket_id = ?
-    `;
-    db.run(sql, [payMethod, ticketId], function (err) {
+    const sql = totalsPatch
+        ? `
+            UPDATE tickets
+            SET status = 'paid',
+                payment_method = ?,
+                subtotal = COALESCE(?, subtotal),
+                tax = COALESCE(?, tax),
+                grand_total = COALESCE(?, grand_total),
+                total_paid = COALESCE(?, grand_total),
+                cgst_rate = COALESCE(?, cgst_rate),
+                sgst_rate = COALESCE(?, sgst_rate),
+                round_off = COALESCE(?, round_off),
+                discount = COALESCE(?, discount),
+                service_charge = COALESCE(?, service_charge)
+            WHERE ticket_id = ?
+        `
+        : `
+            UPDATE tickets
+            SET status = 'paid', payment_method = ?, total_paid = grand_total
+            WHERE ticket_id = ?
+        `;
+
+    const params = totalsPatch
+        ? [
+            payMethod,
+            totalsPatch.subtotal ?? null,
+            totalsPatch.tax ?? null,
+            totalsPatch.grandTotal ?? null,
+            totalsPatch.totalPaid ?? totalsPatch.grandTotal ?? null,
+            totalsPatch.cgstRate ?? null,
+            totalsPatch.sgstRate ?? null,
+            totalsPatch.roundOff ?? null,
+            totalsPatch.discount ?? null,
+            totalsPatch.serviceCharge ?? null,
+            ticketId
+        ]
+        : [payMethod, ticketId];
+
+    db.run(sql, params, function (err) {
         if (cb) {
             if (err) return cb(err);
             cb(null, { success: true, ticketId, changes: this.changes });
@@ -809,7 +1271,7 @@ export function saveRestaurantRegistration(data, callback) {
         stmt.run('trial_end_date', expiryDate.toISOString());
         stmt.run('plan_validity_days', String(trialDays));
         stmt.run('plan_expiry_date', expiryDate.toISOString());
-        stmt.run('auto_login_enabled', 'true');
+        stmt.run('auto_login_enabled', 'false');
 
         if (hardware_id) {
             stmt.run('hardware_id', String(hardware_id));
@@ -887,7 +1349,7 @@ export function loginRestaurant(data, callback) {
                     if (passHash) stmt.run('password_hash', passHash);
                     if (plan_status) stmt.run('plan_status', plan_status);
                     stmt.run('plan_expiry_date', defaultExpiry);
-                    stmt.run('auto_login_enabled', 'true');
+                    stmt.run('auto_login_enabled', 'false');
                     if (hardware_id) stmt.run('hardware_id', String(hardware_id));
 
                     stmt.finalize((finErr) => {
@@ -901,7 +1363,7 @@ export function loginRestaurant(data, callback) {
                                 success: true,
                                 restaurant_id: restaurant_id || storedId,
                                 restaurant_name: restaurant_name,
-                                auto_login_enabled: true
+                                auto_login_enabled: false
                             });
                         });
                     });
@@ -955,7 +1417,8 @@ export function getLicenseAndPlanStatus(callback) {
             planExpiryDate: settings.plan_expiry_date || null,
             daysRemaining: daysRemaining,
             isExpired: isExpired,
-            autoLoginEnabled: settings.auto_login_enabled === 'true'
+            autoLoginEnabled: false,
+            autoLockMinutes: Math.max(1, Number(settings.auto_lock_minutes || 5))
         });
     });
 }

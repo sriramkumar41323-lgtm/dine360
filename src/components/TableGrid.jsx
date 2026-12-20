@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../supabaseClient';
 import { QRCodeCanvas } from 'qrcode.react';
+import { calculateBillTotals } from '../utils/taxSettings';
 
 const ipcRenderer = typeof window !== 'undefined' && window.require ? window.require('electron').ipcRenderer : null;
 
@@ -19,7 +20,8 @@ export default function TableGrid({
     onShiftTable,
     onMergeTables,
     onUnlockTable,
-    onNavigate
+    onNavigate,
+    taxSettings = null
 }) {
     const [activeSection, setActiveSection] = useState("All");
     const [statusFilter, setStatusFilter] = useState("All"); // "All" | "empty" | "occupied" | "bill_printed"
@@ -127,7 +129,11 @@ export default function TableGrid({
                         .eq('restaurant_id', effectiveId)
                         .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed']);
                     if (dbOrders && dbOrders.length > 0) {
-                        const mapped = dbOrders.map(o => ({
+                        const dineInOrders = dbOrders.filter(o => {
+                            const oType = String(o.order_type || 'Dine-In').trim().toLowerCase();
+                            return Boolean(o.table_id) && oType !== 'takeaway' && oType !== 'delivery' && oType !== 'pre-order';
+                        });
+                        const mapped = dineInOrders.map(o => ({
                             ticket_id: o.id,
                             table_id: o.table_id,
                             table_number: o.table_name,
@@ -172,7 +178,7 @@ export default function TableGrid({
         const tableDigits = String(table.num || '').replace(/\D+/g, '');
         const tableIdStr = String(table.id).trim();
 
-        return openTickets.find(t => {
+        const matches = openTickets.filter(t => {
             if (!t.table_number && !t.table_id) return false;
             const openNumStr = String(t.table_number || '').toLowerCase().replace(/[^a-z0-9]/g, '');
             const openDigits = String(t.table_number || '').replace(/\D+/g, '');
@@ -184,38 +190,43 @@ export default function TableGrid({
                 (tableDigits && openDigits && tableDigits === openDigits)
             );
         });
+        return matches.find(m => m.status === 'bill_printed') || matches[0];
     }, [openTickets]);
 
     // Compute Table State: 'empty' | 'occupied' | 'bill_printed'
     const getTableState = useCallback((table) => {
-        // 1. Direct in-memory active cart check from POS
+        const posTable = tables?.find(t => String(t.id) === String(table.id));
+        if (posTable?.status && posTable.status.toLowerCase() === 'bill_printed') {
+            return 'bill_printed';
+        }
+
+        const ticket = getOpenTicketForTable(table);
+        if (ticket?.status === 'bill_printed') return 'bill_printed';
+
+        // Direct in-memory active cart check from POS
         const activeItems = tableCarts?.[table.id] || [];
         if (activeItems.length > 0) {
-            const posTable = tables?.find(t => String(t.id) === String(table.id));
-            if (posTable?.status === 'bill_printed') return 'bill_printed';
             return 'occupied';
         }
 
-        // 2. POS tables status check (normalized to lowercase)
-        const posTable = tables?.find(t => String(t.id) === String(table.id));
+        // POS tables status check
         if (posTable && posTable.status && posTable.status.toLowerCase() !== 'empty') {
             return posTable.status.toLowerCase();
         }
 
-        // 3. Database / Electron / Supabase live ticket check
-        const ticket = getOpenTicketForTable(table);
         if (!ticket) return 'empty';
-        if (ticket.status === 'bill_printed') return 'bill_printed';
         return 'occupied';
     }, [tableCarts, tables, getOpenTicketForTable]);
 
     const getTableBill = (table, ticket) => {
-        if (ticket && ticket.grand_total) return Number(ticket.grand_total);
         const activeItems = tableCarts?.[table.id] || [];
         if (activeItems.length > 0) {
-            const sub = activeItems.reduce((sum, i) => sum + (i.price * i.qty), 0);
-            return Math.round(sub * 1.05);
+            return calculateBillTotals(activeItems, taxSettings).grandTotal;
         }
+        if (ticket && ticket.items && ticket.items.length > 0) {
+            return calculateBillTotals(ticket.items, taxSettings).grandTotal;
+        }
+        if (ticket && ticket.grand_total) return Number(ticket.grand_total);
         const posTable = tables?.find(t => String(t.id) === String(table.id));
         if (posTable && posTable.bill) return Number(posTable.bill);
         return 0;
@@ -338,7 +349,7 @@ export default function TableGrid({
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${statusFilter === "bill_printed" ? "bg-blue-600 text-white border-blue-600 shadow-xs" : "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100"}`}
                     >
                         <span className="w-2 h-2 rounded-full bg-blue-500"></span>
-                        Billed ({counts.billPrinted})
+                        Bill Printed ({counts.billPrinted})
                     </button>
                 </div>
 
@@ -527,7 +538,7 @@ export default function TableGrid({
                                     </div>
                                 ) : state === 'bill_printed' ? (
                                     <div className="w-full py-2 bg-blue-50 text-blue-800 font-bold rounded-xl text-xs flex items-center justify-center gap-1 border border-blue-200">
-                                        🔵 Billed (Locked)
+                                        🔵 Bill Printed (Locked)
                                     </div>
                                 ) : (
                                     <div className="w-full py-2 bg-gray-50 hover:bg-orange-500 hover:text-white text-gray-800 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1 border border-gray-100">

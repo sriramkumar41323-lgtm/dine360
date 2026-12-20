@@ -10,6 +10,7 @@ import POS from './POS';
 import AdminDashboard from './AdminDashboard';
 import InventoryManager from './InventoryManager';
 import { supabase } from './supabaseClient'; // Added Supabase client for real-time listener sync
+import { logAuditEvent } from './utils/authService';
 
 const ipcRenderer = typeof window !== 'undefined' && window.require ? window.require('electron').ipcRenderer : null;
 
@@ -22,6 +23,7 @@ export default function App() {
   const [currentScreen, setCurrentScreen] = useState('pos'); 
   const [activeTicketId, setActiveTicketId] = useState(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [lockReason, setLockReason] = useState('');
 
   // Auto-updater states
   const [updateStatus, setUpdateStatus] = useState('idle'); 
@@ -57,7 +59,7 @@ export default function App() {
             planStatus: isExp ? 'expired' : 'trial',
             daysRemaining: daysLeft,
             isExpired: isExp,
-            autoLoginEnabled: true
+            autoLoginEnabled: false
           }
         };
       }
@@ -93,13 +95,7 @@ export default function App() {
       if (hwRes && hwRes.activated === true && info.isRegistered) {
         setIsHardwareValid(true);
         setIsRegistered(true);
-
-        if (info.autoLoginEnabled !== false && !info.isExpired) {
-          setCurrentUser({
-            name: info.ownerName || info.restaurantName || 'Admin',
-            role: 'manager'
-          });
-        }
+        // Never auto-login as manager on app start; require staff PIN entry
       } else {
         setIsHardwareValid(true);
         setIsRegistered(false);
@@ -185,28 +181,53 @@ export default function App() {
   }, []);
 
   const handleUnlock = (user) => {
+    setLockReason('');
     setCurrentUser(user);
-    setCurrentScreen('pos');
+    // Keep non-managers strictly on POS
+    if (user?.role !== 'manager') {
+      setCurrentScreen('pos');
+    }
   };
 
   const handleNavigate = (screen) => {
     if (screen === 'lock') {
+      if (currentUser) {
+        logAuditEvent({
+          staff_id: currentUser.user_id,
+          staff_name: currentUser.name,
+          staff_role: currentUser.role,
+          action: 'manual_lock',
+          details: `${currentUser.name} locked the terminal`
+        });
+      }
+      setLockReason('Terminal locked. Enter Staff PIN to unlock.');
+      setCurrentUser(null);
+      return;
+    }
+
+    if (screen === 'logout') {
+      if (currentUser) {
+        logAuditEvent({
+          staff_id: currentUser.user_id,
+          staff_name: currentUser.name,
+          staff_role: currentUser.role,
+          action: 'staff_logout',
+          details: `${currentUser.name} signed out to PIN screen`
+        });
+      }
+      setLockReason('');
       setCurrentUser(null);
       setCurrentScreen('pos');
       return;
     }
 
-    if (screen === 'logout') {
-      setCurrentUser(null);
-      return;
-    }
-
     if (screen === 'subscription' || screen === 'payment') {
+      if (currentUser?.role !== 'manager') return;
       setShowPaymentModal(true);
       return;
     }
 
-    if (currentUser?.role === 'cashier' && screen !== 'pos') {
+    if (currentUser?.role !== 'manager' && screen !== 'pos') {
       setCurrentScreen('pos');
       return;
     }
@@ -281,13 +302,19 @@ export default function App() {
     );
   }
 
-  // 5. Explicit Staff Lockout -> Staff PIN unlock screen
+  // 5. Explicit Staff Lockout / Startup PIN Screen
   if (!currentUser) {
-    return <PinPad onUnlock={handleUnlock} />;
+    return (
+      <PinPad
+        onUnlock={handleUnlock}
+        restaurantName={licenseInfo?.restaurantName || localStorage.getItem('dine360_restaurant_name') || 'Dine360 POS'}
+        lockReason={lockReason}
+      />
+    );
   }
 
-  // 6. Authenticated POS application views
-  const activeScreen = currentUser.role === 'cashier' ? 'pos' : currentScreen;
+  // 6. Authenticated POS application views (Non-managers restricted strictly to POS)
+  const activeScreen = currentUser.role === 'manager' ? currentScreen : 'pos';
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100 font-sans">

@@ -22,6 +22,17 @@ import {
     updateInventoryItem,
     deleteInventoryItem,
     authenticateUser,
+    getAuthStatus,
+    setupInitialPins,
+    listStaff,
+    createStaff,
+    updateStaffPin,
+    toggleStaffActive,
+    logAuditEvent,
+    getAuditLogs,
+    verifyManagerPin,
+    cancelTicket,
+    saveSetting,
     getSetting,
     saveActivationData,
     saveRestaurantRegistration,
@@ -286,17 +297,158 @@ ipcMain.on('delete-item', (event, itemId) => {
     });
 });
 
-// 5. Authenticate PIN
+// 5. Authenticate PIN & Staff / Audit Management IPCs
 ipcMain.handle('authenticate-pin', async (event, pin) => {
     return new Promise((resolve) => {
-        authenticateUser(pin, (err, user) => {
+        authenticateUser(pin, (err, res) => {
             if (err) {
                 console.error('Authentication error:', err);
                 resolve({ success: false, message: 'Database authentication error' });
-            } else if (!user) {
-                resolve({ success: false, message: 'Invalid PIN' });
             } else {
-                resolve({ success: true, user });
+                resolve(res || { success: false, message: 'Invalid PIN' });
+            }
+        });
+    });
+});
+
+ipcMain.handle('get-auth-status', async () => {
+    return new Promise((resolve) => {
+        getAuthStatus((err, status) => {
+            if (err) {
+                console.error('get-auth-status error:', err);
+                resolve({ success: false, hasUsers: true, autoLockMinutes: 5, lockedUntil: 0 });
+            } else {
+                resolve({ success: true, ...status });
+            }
+        });
+    });
+});
+
+ipcMain.handle('setup-initial-pins', async (event, payload) => {
+    return new Promise((resolve) => {
+        setupInitialPins(payload, (err, res) => {
+            if (err) {
+                console.error('setup-initial-pins error:', err);
+                resolve({ success: false, error: err.message || 'Database setup error' });
+            } else {
+                resolve(res);
+            }
+        });
+    });
+});
+
+ipcMain.handle('list-staff', async () => {
+    return new Promise((resolve) => {
+        listStaff((err, staff) => {
+            if (err) {
+                console.error('list-staff error:', err);
+                resolve({ success: false, staff: [] });
+            } else {
+                resolve({ success: true, staff });
+            }
+        });
+    });
+});
+
+ipcMain.handle('create-staff', async (event, payload) => {
+    return new Promise((resolve) => {
+        createStaff(payload, (err, res) => {
+            if (err) {
+                console.error('create-staff error:', err);
+                resolve({ success: false, error: err.message });
+            } else {
+                resolve(res);
+            }
+        });
+    });
+});
+
+ipcMain.handle('update-staff-pin', async (event, payload) => {
+    return new Promise((resolve) => {
+        updateStaffPin(payload, (err, res) => {
+            if (err) {
+                console.error('update-staff-pin error:', err);
+                resolve({ success: false, error: err.message });
+            } else {
+                resolve(res);
+            }
+        });
+    });
+});
+
+ipcMain.handle('toggle-staff-active', async (event, payload) => {
+    return new Promise((resolve) => {
+        toggleStaffActive(payload, (err, res) => {
+            if (err) {
+                console.error('toggle-staff-active error:', err);
+                resolve({ success: false, error: err.message });
+            } else {
+                resolve(res);
+            }
+        });
+    });
+});
+
+ipcMain.handle('log-audit-event', async (event, eventData) => {
+    return new Promise((resolve) => {
+        logAuditEvent(eventData, (err, res) => {
+            if (err) {
+                console.error('log-audit-event error:', err);
+                resolve({ success: false, error: err.message });
+            } else {
+                resolve(res || { success: true });
+            }
+        });
+    });
+});
+
+ipcMain.handle('get-audit-logs', async (event, limit) => {
+    return new Promise((resolve) => {
+        getAuditLogs(limit, (err, logs) => {
+            if (err) {
+                console.error('get-audit-logs error:', err);
+                resolve({ success: false, logs: [] });
+            } else {
+                resolve({ success: true, logs });
+            }
+        });
+    });
+});
+
+ipcMain.handle('verify-manager-pin', async (event, pin) => {
+    return new Promise((resolve) => {
+        verifyManagerPin(pin, (err, res) => {
+            if (err) {
+                console.error('verify-manager-pin error:', err);
+                resolve({ success: false, error: err.message });
+            } else {
+                resolve(res);
+            }
+        });
+    });
+});
+
+ipcMain.handle('cancel-ticket', async (event, payload) => {
+    return new Promise((resolve) => {
+        cancelTicket(payload, (err, res) => {
+            if (err) {
+                console.error('cancel-ticket error:', err);
+                resolve({ success: false, error: err.message });
+            } else {
+                resolve(res);
+            }
+        });
+    });
+});
+
+ipcMain.handle('save-setting', async (event, key, value) => {
+    return new Promise((resolve) => {
+        saveSetting(key, value, (err, res) => {
+            if (err) {
+                console.error(`Failed to save setting ${key}:`, err);
+                resolve({ success: false, error: err.message });
+            } else {
+                resolve(res || { success: true });
             }
         });
     });
@@ -393,7 +545,7 @@ ipcMain.handle('print-kot', async (event, orderData, printerName) => {
             return { success: false, message: 'No new items to print to kitchen' };
         }
 
-        const isAddOn = items.some(item => item.kot_printed === 1 || item.kot_printed === true) || Boolean(orderData?.activeTicketId || orderData?.ticketId);
+        const isAddOn = Boolean(orderData?.isAddOn) || Number(orderData?.kotNumber || 1) > 1 || items.some(item => item.kot_printed === 1 || item.kot_printed === true);
 
         const kotPayload = {
             ...orderData,

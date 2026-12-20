@@ -3,8 +3,12 @@ import Receipt from './Receipt';
 import Cart from './components/Cart';
 import TableGrid from './components/TableGrid';
 import SplitPaymentModal from './components/SplitPaymentModal';
+import StaffAuditModal from './components/StaffAuditModal';
+import TaxSettingsModal from './components/TaxSettingsModal';
 import { supabase } from './supabaseClient';
 import { getNextDailyTicket, formatDisplayTicketNumber } from './utils/ticketSequence';
+import { getTaxSettingsSync, loadTaxSettings, calculateBillTotals } from './utils/taxSettings';
+import { logAuditEvent } from './utils/authService';
 
 const DEFAULT_CATEGORIES = ["All", "Starters", "Main Course", "Biryanis", "Breads", "Beverages", "Desserts"];
 
@@ -25,23 +29,47 @@ export default function POS({
     const effectiveRestaurantAddress = propRestaurantAddress || [localStorage.getItem('dine360_branch'), localStorage.getItem('dine360_location')].filter(Boolean).join(', ') || '';
     const effectiveRestaurantPhone = propRestaurantPhone || localStorage.getItem('dine360_phone') || '';
     const isManager = currentUser?.role === 'manager';
+
+    const draftStorageKey = effectiveRestaurantId ? `dine360_pos_draft_${effectiveRestaurantId}` : 'dine360_pos_draft_default';
+    const initialDraft = (() => {
+        try {
+            const raw = sessionStorage.getItem(draftStorageKey);
+            return raw ? JSON.parse(raw) : null;
+        } catch {
+            return null;
+        }
+    })();
+
     const [menuItems, setMenuItems] = useState([]);
     const [isMenuLoading, setIsMenuLoading] = useState(true);
-    const [view, setView] = useState("menu"); // "menu" | "dine-in"
+    const [view, setView] = useState(initialDraft?.view || "menu"); // "menu" | "dine-in"
     const [activeCategory, setActiveCategory] = useState("All");
     const [searchQuery, setSearchQuery] = useState("");
     const searchInputRef = useRef(null);
 
-    // Sidebar drawer state
+    // Sidebar drawer state & modals
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+    const [showStaffAuditModal, setShowStaffAuditModal] = useState(false);
+    const [showTaxModal, setShowTaxModal] = useState(false);
+    const [taxSettings, setTaxSettings] = useState(() => getTaxSettingsSync(effectiveRestaurantId));
 
     // Tables dynamically loaded from Supabase for effectiveRestaurantId
     const [tables, setTables] = useState([]);
 
-    const [orderType, setOrderType] = useState("Dine-In");
-    const [selectedTable, setSelectedTable] = useState(null);
-    const [captain, setCaptain] = useState("Captain Ramesh");
+    const [orderType, setOrderType] = useState(initialDraft?.orderType || "Dine-In");
+    const [selectedTable, setSelectedTable] = useState(initialDraft?.selectedTable || null);
+    const [captain, setCaptain] = useState(currentUser?.name || "Captain Ramesh");
     const [lockedTables, setLockedTables] = useState({}); // tableId -> boolean
+    const lockedTablesRef = useRef({});
+    useEffect(() => {
+        lockedTablesRef.current = lockedTables;
+    }, [lockedTables]);
+
+    useEffect(() => {
+        loadTaxSettings(effectiveRestaurantId).then(loaded => {
+            if (loaded) setTaxSettings(loaded);
+        });
+    }, [effectiveRestaurantId]);
 
     const [internalActiveTicketId, setInternalActiveTicketId] = useState(null);
     const activeTicketId = propActiveTicketId !== undefined && propActiveTicketId !== null ? propActiveTicketId : internalActiveTicketId;
@@ -51,8 +79,22 @@ export default function POS({
     };
 
     const [refreshGridTrigger, setRefreshGridTrigger] = useState(0);
-    const [quickCart, setQuickCart] = useState([]);
-    const [tableCarts, setTableCarts] = useState({});
+    const [quickCart, setQuickCart] = useState(Array.isArray(initialDraft?.quickCart) ? initialDraft.quickCart : []);
+    const [tableCarts, setTableCarts] = useState(initialDraft?.tableCarts && typeof initialDraft.tableCarts === 'object' ? initialDraft.tableCarts : {});
+
+    useEffect(() => {
+        try {
+            sessionStorage.setItem(draftStorageKey, JSON.stringify({
+                view,
+                orderType,
+                selectedTable,
+                quickCart,
+                tableCarts
+            }));
+        } catch { }
+    }, [draftStorageKey, view, orderType, selectedTable, quickCart, tableCarts]);
+    const [deliveryPreOrders, setDeliveryPreOrders] = useState([]);
+    const [activeDeliveryOrderId, setActiveDeliveryOrderId] = useState(null);
     const [completedTicket, setCompletedTicket] = useState(null);
     const [printPreviewTicket, setPrintPreviewTicket] = useState(null);
     const [printers, setPrinters] = useState([]);
@@ -312,13 +354,56 @@ export default function POS({
                 (a.table_name || '').localeCompare(b.table_name || '', undefined, { numeric: true })
             );
 
-            // 3. Map orders to tables and accumulate cart items
+            // 3. Map orders to tables (Dine-In) and deliveryPreOrders (Takeaway / Delivery pre-orders)
             const newTableCarts = {};
             const newTableLocks = {};
             const tableBills = {};
+            const newDeliveryPreOrders = [];
             let newlyArrivedOrder = null;
 
             (pendingOrders || []).forEach(order => {
+                let rawItems = order.items;
+                if (typeof rawItems === 'string') {
+                    try { rawItems = JSON.parse(rawItems); } catch { rawItems = []; }
+                }
+
+                const oType = String(order.order_type || 'Dine-In').trim().toLowerCase();
+                const isPreOrder = oType === 'takeaway' || oType === 'delivery' || !order.table_id;
+
+                if (isPreOrder) {
+                    const parsedItems = (rawItems || []).map((item, idx) => ({
+                        id: item.id || item.item_id || `${order.id}_${idx + 1}`,
+                        item_id: item.item_id || item.id,
+                        name: item.name || 'Item',
+                        price: Number(item.price) || 0,
+                        qty: Number(item.qty || item.quantity || 1),
+                        category: item.category || 'General',
+                        kot_printed: Number(item.kot_printed) === 1 ? 1 : 0
+                    }));
+
+                    if (!acknowledgedOrdersRef.current.has(order.id)) {
+                        acknowledgedOrdersRef.current.add(order.id);
+                        if (!isFirstSyncRef.current) {
+                            newlyArrivedOrder = { ...order, _isDeliveryPreOrder: true };
+                        }
+                    }
+
+                    const allKotPrinted = parsedItems.length > 0 && parsedItems.every(i => i.kot_printed === 1);
+                    newDeliveryPreOrders.push({
+                        id: order.id,
+                        customer_name: order.customer_name || null,
+                        customer_phone: order.customer_phone || null,
+                        table_name: order.table_name || 'Takeaway Pre-Order',
+                        order_type: order.order_type || 'Takeaway',
+                        items: parsedItems,
+                        total_amount: Math.round(Number(order.total_amount) || parsedItems.reduce((s, i) => s + (i.price * i.qty), 0)),
+                        status: order.status || 'Pending',
+                        created_at: order.created_at,
+                        isKotPrinted: allKotPrinted
+                    });
+                    return;
+                }
+
                 const targetTableNum = String(order.table_id || order.table_name || '').trim();
                 const matched = activeTables.find(t =>
                     String(t.id).trim() === targetTableNum ||
@@ -338,11 +423,6 @@ export default function POS({
                     if (!isFirstSyncRef.current) {
                         newlyArrivedOrder = order;
                     }
-                }
-
-                let rawItems = order.items;
-                if (typeof rawItems === 'string') {
-                    try { rawItems = JSON.parse(rawItems); } catch { rawItems = []; }
                 }
 
                 if (!newTableCarts[tId]) newTableCarts[tId] = [];
@@ -368,7 +448,7 @@ export default function POS({
                     }
                 });
 
-                const bill = Math.round(Number(order.total_amount) || newTableCarts[tId].reduce((s, i) => s + (i.price * i.qty), 0));
+                const bill = Math.round(Number(order.total_amount) || calculateBillTotals(newTableCarts[tId], taxSettings).grandTotal);
                 tableBills[tId] = (tableBills[tId] || 0) + bill;
                 if (order.status === 'bill_printed') {
                     newTableLocks[tId] = true;
@@ -376,16 +456,18 @@ export default function POS({
             });
 
             isFirstSyncRef.current = false;
+            setDeliveryPreOrders(newDeliveryPreOrders);
 
-            // 4. Update formatted tables state
+            // 4. Update formatted tables state (preserve Blue bill_printed across 4s polling!)
             const formattedTables = activeTables.map((t, index) => {
                 const hasPending = Boolean(newTableCarts[t.id] && newTableCarts[t.id].length > 0);
+                const isPrinted = Boolean(newTableLocks[t.id] || lockedTablesRef.current[t.id]);
                 return {
                     id: t.id,
                     num: t.table_name || t.name || t.num || `T${index + 1}`,
                     cap: t.seating_capacity || t.cap || t.capacity || 4,
                     section: t.section || (index % 3 === 0 ? "AC Hall" : index % 4 === 0 ? "VIP Section" : "Main Dining"),
-                    status: hasPending ? 'occupied' : (t.status || 'empty').toLowerCase(),
+                    status: isPrinted ? 'bill_printed' : (hasPending ? 'occupied' : (t.status || 'empty').toLowerCase()),
                     bill: tableBills[t.id] || t.bill || 0
                 };
             });
@@ -410,31 +492,48 @@ export default function POS({
                 setLockedTables(prev => ({ ...prev, ...newTableLocks }));
             }
 
-            // 6. Notify staff if a brand-new QR order arrived
+            // 6. Notify staff if a brand-new QR or Takeaway Pre-Order arrived
             if (newlyArrivedOrder) {
                 playOrderChime();
-                const targetTableNum = String(newlyArrivedOrder.table_id || newlyArrivedOrder.table_name || '').trim();
-                const matched = activeTables.find(t =>
-                    String(t.id).trim() === targetTableNum ||
-                    String(t.table_name || '').toLowerCase() === targetTableNum.toLowerCase()
-                );
                 let itemsList = newlyArrivedOrder.items;
                 if (typeof itemsList === 'string') {
                     try { itemsList = JSON.parse(itemsList); } catch { itemsList = []; }
                 }
-                setLiveOrderNotification({
-                    tableId: matched ? matched.id : targetTableNum,
-                    tableNum: matched ? (matched.table_name || `Table ${targetTableNum}`) : (newlyArrivedOrder.table_name || `Table ${targetTableNum}`),
-                    itemsCount: (itemsList || []).reduce((sum, item) => sum + (Number(item.qty || item.quantity || 1)), 0),
-                    amount: Math.round(Number(newlyArrivedOrder.total_amount) || 0),
-                    items: itemsList,
-                    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                });
+                const itemsCount = (itemsList || []).reduce((sum, item) => sum + (Number(item.qty || item.quantity || 1)), 0);
+                const amount = Math.round(Number(newlyArrivedOrder.total_amount) || 0);
+                const timeStr = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
+
+                if (newlyArrivedOrder._isDeliveryPreOrder) {
+                    setLiveOrderNotification({
+                        isDeliveryPreOrder: true,
+                        orderId: newlyArrivedOrder.id,
+                        tableNum: newlyArrivedOrder.customer_name || newlyArrivedOrder.table_name || 'Takeaway Pre-Order',
+                        itemsCount,
+                        amount,
+                        items: itemsList,
+                        time: timeStr
+                    });
+                } else {
+                    const targetTableNum = String(newlyArrivedOrder.table_id || newlyArrivedOrder.table_name || '').trim();
+                    const matched = activeTables.find(t =>
+                        String(t.id).trim() === targetTableNum ||
+                        String(t.table_name || '').toLowerCase() === targetTableNum.toLowerCase()
+                    );
+                    setLiveOrderNotification({
+                        isDeliveryPreOrder: false,
+                        tableId: matched ? matched.id : targetTableNum,
+                        tableNum: matched ? (matched.table_name || `Table ${targetTableNum}`) : (newlyArrivedOrder.table_name || `Table ${targetTableNum}`),
+                        itemsCount,
+                        amount,
+                        items: itemsList,
+                        time: timeStr
+                    });
+                }
             }
         } catch (err) {
             console.error('Error in syncTablesAndOrders:', err);
         }
-    }, [effectiveRestaurantId, playOrderChime]);
+    }, [effectiveRestaurantId, playOrderChime, taxSettings]);
 
     // Trigger sync on mount, refreshGridTrigger, and 4-second polling failsafe
     useEffect(() => {
@@ -601,8 +700,7 @@ export default function POS({
 
             setTableCarts(prev => ({ ...prev, [selectedTable]: newCart }));
 
-            const sub = newCart.reduce((sum, i) => sum + i.price * i.qty, 0);
-            const tot = Math.round(sub * 1.05);
+            const tot = calculateBillTotals(newCart, taxSettings).grandTotal;
             setTables(prev => prev.map(t => t.id === selectedTable ? { ...t, status: 'occupied', bill: tot } : t));
         } else {
             const existing = quickCart.find(c => c.id === item.id);
@@ -642,8 +740,7 @@ export default function POS({
 
             setTableCarts(prev => ({ ...prev, [selectedTable]: newCart }));
 
-            const sub = newCart.reduce((sum, i) => sum + i.price * i.qty, 0);
-            const tot = Math.round(sub * 1.05);
+            const tot = calculateBillTotals(newCart, taxSettings).grandTotal;
             setTables(prev => prev.map(t => t.id === selectedTable ? {
                 ...t,
                 status: newCart.length > 0 ? (lockedTables[selectedTable] ? 'bill_printed' : 'occupied') : 'empty',
@@ -719,7 +816,89 @@ export default function POS({
         }
         setCompletedTicket(null);
         setActiveTicketId(null);
+        setActiveDeliveryOrderId(null);
         setRefreshGridTrigger(prev => prev + 1);
+    };
+
+    // Pack / Print KOT for a Website Takeaway Pre-Order in the Delivery Queue
+    const handlePackPreOrder = async (preOrder) => {
+        if (!preOrder) return;
+        const updatedItems = (preOrder.items || []).map(i => ({ ...i, kot_printed: 1 }));
+        const customerLabel = preOrder.customer_name
+            ? `Takeaway - ${preOrder.customer_name}`
+            : (preOrder.table_name || 'Takeaway');
+
+        try {
+            const kotPayload = {
+                orderType: 'Takeaway',
+                order_type: 'Takeaway',
+                tableNumber: customerLabel,
+                table_number: customerLabel,
+                cartItems: updatedItems,
+                items: updatedItems,
+                captain: captain || 'Pickup Counter',
+                kotNumber: 1
+            };
+            if (ipcRenderer && ipcRenderer.invoke) {
+                await ipcRenderer.invoke('print-kot', kotPayload, selectedPrinter || undefined);
+            } else if (window.electronAPI?.printKot) {
+                await window.electronAPI.printKot(kotPayload, selectedPrinter || undefined);
+            }
+        } catch (err) {
+            console.warn('Pre-order KOT print warning:', err);
+        }
+
+        if (effectiveRestaurantId) {
+            const { error } = await supabase
+                .from('restaurant_orders')
+                .update({
+                    items: updatedItems,
+                    updated_at: new Date().toISOString()
+                })
+                .eq('restaurant_id', effectiveRestaurantId)
+                .eq('id', preOrder.id);
+
+            if (error) {
+                console.warn('Error marking takeaway pre-order packed:', error);
+            }
+        }
+
+        setDeliveryPreOrders(prev => prev.map(o => o.id === preOrder.id ? { ...o, items: updatedItems, isKotPrinted: true } : o));
+        if (activeDeliveryOrderId === preOrder.id) {
+            setQuickCart(updatedItems);
+        }
+        setPrintStatus(`📦 ${customerLabel} KOT printed & marked Ready / Packing!`);
+        setTimeout(() => setPrintStatus(null), 4000);
+    };
+
+    // Load & Open Settle Modal for a Website Takeaway Pre-Order
+    const handleSettlePreOrder = (preOrder) => {
+        if (!preOrder || !preOrder.items || preOrder.items.length === 0) return;
+        const loadedItems = preOrder.items.map(i => ({ ...i }));
+        setOrderType('Delivery');
+        setSelectedTable(null);
+        setActiveDeliveryOrderId(preOrder.id);
+
+        const s = loadedItems.reduce((sum, i) => sum + (Number(i.price) * Number(i.qty || 1)), 0);
+        const c = s * 0.025;
+        const g = s * 0.025;
+        const tot = s + c + g;
+
+        setSplitModalData({
+            tableInfo: null,
+            items: loadedItems,
+            subtotal: s,
+            cgst: c,
+            sgst: g,
+            grandTotal: tot,
+            ticketId: null,
+            orderType: 'Takeaway',
+            preOrderId: preOrder.id,
+            customerLabel: preOrder.customer_name
+                ? `Takeaway - ${preOrder.customer_name}${preOrder.customer_phone ? ` (${preOrder.customer_phone})` : ''}`
+                : (preOrder.table_name || 'Takeaway')
+        });
+        setSplitModalOpen(true);
     };
 
     // State 2 -> State 2 (Hold & KOT Printed)
@@ -809,10 +988,11 @@ export default function POS({
             return;
         }
 
-        const bSub = items.reduce((sum, i) => sum + (i.price * (i.qty || 1)), 0);
-        const bCgst = bSub * 0.025;
-        const bSgst = bSub * 0.025;
-        const bGrandTotal = bSub + bCgst + bSgst;
+        const billTotals = calculateBillTotals(items, taxSettings);
+        const bSub = billTotals.subtotal;
+        const bCgst = billTotals.cgst;
+        const bSgst = billTotals.sgst;
+        const bGrandTotal = billTotals.grandTotal;
 
         // Render printable receipt off-screen before triggering OS/thermal print
         setPrintPreviewTicket({
@@ -823,8 +1003,12 @@ export default function POS({
             restaurantPhone: effectiveRestaurantPhone || undefined,
             cart: [...items],
             subtotal: bSub,
+            cgstRate: billTotals.cgstRate,
+            sgstRate: billTotals.sgstRate,
             cgst: bCgst,
             sgst: bSgst,
+            serviceCharge: billTotals.serviceCharge,
+            roundOff: billTotals.roundOff,
             grandTotal: bGrandTotal,
             tableNumber: tableNumberStr,
             captain,
@@ -843,6 +1027,10 @@ export default function POS({
                     status: 'bill_printed',
                     subtotal: bSub,
                     tax: bCgst + bSgst,
+                    cgstRate: billTotals.cgstRate,
+                    sgstRate: billTotals.sgstRate,
+                    roundOff: billTotals.roundOff,
+                    serviceCharge: billTotals.serviceCharge,
                     grandTotal: bGrandTotal,
                     cartItems: items
                 };
@@ -902,18 +1090,19 @@ export default function POS({
             return;
         }
 
-        const s = items.reduce((sum, i) => sum + (i.price * (i.qty || 1)), 0);
-        const c = s * 0.025;
-        const g = s * 0.025;
-        const tot = s + c + g;
+        const calc = calculateBillTotals(items, taxSettings);
 
         setSplitModalData({
             tableInfo: tableObj,
             items,
-            subtotal: s,
-            cgst: c,
-            sgst: g,
-            grandTotal: tot,
+            subtotal: calc.subtotal,
+            cgstRate: calc.cgstRate,
+            sgstRate: calc.sgstRate,
+            cgst: calc.cgst,
+            sgst: calc.sgst,
+            serviceCharge: calc.serviceCharge,
+            roundOff: calc.roundOff,
+            grandTotal: calc.grandTotal,
             ticketId,
             orderType: orderType || (tableObj ? 'Dine-In' : 'Takeaway')
         });
@@ -924,12 +1113,36 @@ export default function POS({
     const handleConfirmSettle = async (tenderDetails) => {
         if (!splitModalData) return;
 
-        const { tableInfo, items, subtotal: s, cgst: c, sgst: g, grandTotal: tot, ticketId, orderType: modalOrderType } = splitModalData;
-        const currentOrderType = modalOrderType || orderType || (tableInfo ? 'Dine-In' : 'Takeaway');
+        const { tableInfo, items, ticketId, orderType: modalOrderType, preOrderId, customerLabel } = splitModalData;
+        const s = tenderDetails.subtotal !== undefined ? tenderDetails.subtotal : splitModalData.subtotal;
+        const discountAmt = Number(tenderDetails.discount || 0);
+        const cRate = tenderDetails.cgstRate !== undefined ? tenderDetails.cgstRate : (splitModalData.cgstRate ?? 2.5);
+        const gRate = tenderDetails.sgstRate !== undefined ? tenderDetails.sgstRate : (splitModalData.sgstRate ?? 2.5);
+        const c = tenderDetails.cgst !== undefined ? tenderDetails.cgst : splitModalData.cgst;
+        const g = tenderDetails.sgst !== undefined ? tenderDetails.sgst : splitModalData.sgst;
+        const svc = Number(tenderDetails.serviceCharge ?? splitModalData.serviceCharge ?? 0);
+        const rOff = Number(tenderDetails.roundOff ?? splitModalData.roundOff ?? 0);
+        const tot = tenderDetails.grandTotal !== undefined ? tenderDetails.grandTotal : splitModalData.grandTotal;
+
+        const rawOrderType = modalOrderType || orderType || (tableInfo ? 'Dine-In' : 'Takeaway');
+        const currentOrderType = rawOrderType === 'Delivery' && (preOrderId || activeDeliveryOrderId) ? 'Takeaway' : rawOrderType;
         const targetTable = tableInfo?.id || selectedTable;
-        const tableNumberStr = currentOrderType === 'Dine-In' ? (tableInfo?.num || String(targetTable || '01')) : 'Takeaway';
+        const tableNumberStr = currentOrderType === 'Dine-In'
+            ? (tableInfo?.num || String(targetTable || '01'))
+            : String(customerLabel || 'Takeaway').slice(0, 50);
 
         const paymentSummary = tenderDetails.paymentSummary;
+
+        // Audit log if a discount was applied
+        if (discountAmt > 0) {
+            logAuditEvent({
+                staff_id: currentUser?.user_id,
+                staff_name: currentUser?.name || 'Staff',
+                staff_role: currentUser?.role || 'cashier',
+                action: 'discount_applied',
+                details: `Discount ₹${discountAmt.toFixed(2)} on ${tableNumberStr} (${currentOrderType}) | Final: ₹${tot.toFixed(2)}`
+            });
+        }
 
         // Cash drawer pulse if cash was paid
         if (tenderDetails.cash > 0) {
@@ -947,10 +1160,22 @@ export default function POS({
         // Close existing held ticket OR save direct-settled ticket in SQLite
         if (ticketId) {
             try {
+                const closePayload = {
+                    paymentMethod: paymentSummary,
+                    subtotal: s,
+                    tax: c + g,
+                    grandTotal: tot,
+                    totalPaid: tot,
+                    cgstRate: cRate,
+                    sgstRate: gRate,
+                    roundOff: rOff,
+                    discount: discountAmt,
+                    serviceCharge: svc
+                };
                 if (ipcRenderer && ipcRenderer.invoke) {
-                    await ipcRenderer.invoke('close-ticket', ticketId, paymentSummary);
+                    await ipcRenderer.invoke('close-ticket', ticketId, closePayload);
                 } else if (window.electronAPI?.closeTicket) {
-                    await window.electronAPI.closeTicket(ticketId, paymentSummary);
+                    await window.electronAPI.closeTicket(ticketId, closePayload);
                 }
             } catch (err) {
                 console.error('Failed to close ticket in DB:', err);
@@ -961,6 +1186,11 @@ export default function POS({
                 tableNumber: tableNumberStr,
                 subtotal: s,
                 tax: c + g,
+                cgstRate: cRate,
+                sgstRate: gRate,
+                roundOff: rOff,
+                discount: discountAmt,
+                serviceCharge: svc,
                 grandTotal: tot,
                 paymentMethod: paymentSummary || 'Cash',
                 captain: tenderDetails.captain || captain,
@@ -988,9 +1218,9 @@ export default function POS({
         if (effectiveRestaurantId) {
             try {
                 const orderItems = items || [];
-                const bSub = orderItems.reduce((sum, i) => sum + (Number(i.price) * Number(i.qty || 1)), 0);
-                const bTax = Math.round(bSub * 0.05 * 100) / 100;
-                const bTotal = Math.round((bSub + bTax) * 100) / 100;
+                const bSub = Number(s) || 0;
+                const bTax = Number((c + g).toFixed(2));
+                const bTotal = Number(tot) || 0;
 
                 const { error: ticketErr } = await supabase
                     .from('sales_tickets')
@@ -1071,7 +1301,27 @@ export default function POS({
                 }
             }
         } else {
-            setQuickCart([]);
+            const settledPreOrderId = preOrderId || activeDeliveryOrderId;
+            if (!settledPreOrderId) {
+                setQuickCart([]);
+            } else {
+                setDeliveryPreOrders(prev => prev.filter(o => o.id !== settledPreOrderId));
+                setActiveDeliveryOrderId(null);
+                if (effectiveRestaurantId) {
+                    try {
+                        supabase
+                            .from('restaurant_orders')
+                            .update({ status: 'Completed', updated_at: new Date().toISOString() })
+                            .eq('restaurant_id', effectiveRestaurantId)
+                            .eq('id', settledPreOrderId)
+                            .then(({ error }) => {
+                                if (error) console.warn('Error completing takeaway pre-order:', error);
+                            });
+                    } catch (err) {
+                        console.warn('Supabase pre-order completion error:', err);
+                    }
+                }
+            }
         }
 
         setLockedTables(prev => ({ ...prev, [targetTable]: false }));
@@ -1094,8 +1344,13 @@ export default function POS({
             }),
             cart: [...items],
             subtotal: s,
+            discount: discountAmt,
+            cgstRate: cRate,
+            sgstRate: gRate,
             cgst: c,
             sgst: g,
+            serviceCharge: svc,
+            roundOff: rOff,
             grandTotal: tot,
             selectedTable: targetTable,
             tableNumber: tableNumberStr,
@@ -1304,7 +1559,11 @@ export default function POS({
                             </span>
                             <div>
                                 <div className="flex items-center gap-2">
-                                    <span className="font-black text-white text-base">New QR Order: {liveOrderNotification.tableNum}</span>
+                                    <span className="font-black text-white text-base">
+                                        {liveOrderNotification.isDeliveryPreOrder
+                                            ? `🛵 Pre-Order Takeaway: ${liveOrderNotification.tableNum}`
+                                            : `New QR Order: ${liveOrderNotification.tableNum}`}
+                                    </span>
                                     <span className="bg-orange-500/20 text-orange-400 text-[10px] font-black uppercase px-2 py-0.5 rounded-full border border-orange-500/30">Live</span>
                                 </div>
                                 <p className="text-xs text-slate-300">
@@ -1315,13 +1574,19 @@ export default function POS({
                         <div className="flex items-center gap-2">
                             <button
                                 onClick={() => {
-                                    setSelectedTable(liveOrderNotification.tableId);
+                                    if (liveOrderNotification.isDeliveryPreOrder) {
+                                        setOrderType("Delivery");
+                                        setSelectedTable(null);
+                                    } else {
+                                        setOrderType("Dine-In");
+                                        setSelectedTable(liveOrderNotification.tableId);
+                                    }
                                     setView("menu");
                                     setLiveOrderNotification(null);
                                 }}
                                 className="px-3.5 py-2 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-xs font-bold rounded-xl shadow-md transition-all cursor-pointer flex items-center gap-1.5"
                             >
-                                <span>View & KOT</span> ➔
+                                <span>{liveOrderNotification.isDeliveryPreOrder ? 'View in Delivery' : 'View & KOT'}</span> ➔
                             </button>
                             <button
                                 onClick={() => setLiveOrderNotification(null)}
@@ -1373,57 +1638,87 @@ export default function POS({
                             <div className="flex-1 truncate">
                                 <h4 className="font-bold text-sm text-white truncate">{currentUser?.name || 'Staff User'}</h4>
                                 <span className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider">
-                                    {currentUser?.role === 'manager' ? '👑 Manager' : 'Cashier'}
+                                    {currentUser?.role === 'manager' ? '👑 Manager' : '🧾 Cashier'}
                                 </span>
                             </div>
                         </div>
 
                         {/* Navigation Links inside Drawer */}
                         <div className="p-4 space-y-2 flex-1 overflow-y-auto">
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-3 py-1">
-                                Core Management
-                            </div>
+                            {isManager && (
+                                <>
+                                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-3 py-1">
+                                        Core Management (Manager)
+                                    </div>
 
-                            <button
-                                onClick={() => { setIsSidebarOpen(false); onNavigate('dashboard'); }}
-                                className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
-                            >
-                                <span className="text-lg p-2 rounded-lg bg-emerald-500/10 text-emerald-400 group-hover:bg-emerald-500 group-hover:text-white transition-all">
-                                    📊
-                                </span>
-                                <div>
-                                    <div className="font-bold">Dashboard</div>
-                                    <div className="text-xs text-slate-400 font-normal">Analytics, sales & daily reports</div>
-                                </div>
-                            </button>
+                                    <button
+                                        onClick={() => { setIsSidebarOpen(false); onNavigate('dashboard'); }}
+                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
+                                    >
+                                        <span className="text-lg p-2 rounded-lg bg-emerald-500/10 text-emerald-400 group-hover:bg-emerald-500 group-hover:text-white transition-all">
+                                            📊
+                                        </span>
+                                        <div>
+                                            <div className="font-bold">Dashboard</div>
+                                            <div className="text-xs text-slate-400 font-normal">Analytics, sales & daily reports</div>
+                                        </div>
+                                    </button>
 
-                            <button
-                                onClick={() => { setIsSidebarOpen(false); onNavigate('inventory'); }}
-                                className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
-                            >
-                                <span className="text-lg p-2 rounded-lg bg-indigo-500/10 text-indigo-400 group-hover:bg-indigo-500 group-hover:text-white transition-all">
-                                    📦
-                                </span>
-                                <div>
-                                    <div className="font-bold">Inventory</div>
-                                    <div className="text-xs text-slate-400 font-normal">Menu items, stock & prices</div>
-                                </div>
-                            </button>
+                                    <button
+                                        onClick={() => { setIsSidebarOpen(false); onNavigate('inventory'); }}
+                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
+                                    >
+                                        <span className="text-lg p-2 rounded-lg bg-indigo-500/10 text-indigo-400 group-hover:bg-indigo-500 group-hover:text-white transition-all">
+                                            📦
+                                        </span>
+                                        <div>
+                                            <div className="font-bold">Inventory</div>
+                                            <div className="text-xs text-slate-400 font-normal">Menu items, stock & prices</div>
+                                        </div>
+                                    </button>
 
-                            <button
-                                onClick={() => { setIsSidebarOpen(false); onNavigate('tables'); }}
-                                className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
-                            >
-                                <span className="text-lg p-2 rounded-lg bg-orange-500/10 text-orange-400 group-hover:bg-orange-500 group-hover:text-white transition-all">
-                                    ❖
-                                </span>
-                                <div>
-                                    <div className="font-bold">Tables & QR Code Setup</div>
-                                    <div className="text-xs text-slate-400 font-normal">Configure tables & print QR codes</div>
-                                </div>
-                            </button>
+                                    <button
+                                        onClick={() => { setIsSidebarOpen(false); onNavigate('tables'); }}
+                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
+                                    >
+                                        <span className="text-lg p-2 rounded-lg bg-orange-500/10 text-orange-400 group-hover:bg-orange-500 group-hover:text-white transition-all">
+                                            ❖
+                                        </span>
+                                        <div>
+                                            <div className="font-bold">Tables & QR Code Setup</div>
+                                            <div className="text-xs text-slate-400 font-normal">Configure tables & print QR codes</div>
+                                        </div>
+                                    </button>
 
-                            <div className="border-t border-slate-800 my-3"></div>
+                                    <button
+                                        onClick={() => { setIsSidebarOpen(false); setShowStaffAuditModal(true); }}
+                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
+                                    >
+                                        <span className="text-lg p-2 rounded-lg bg-amber-500/10 text-amber-400 group-hover:bg-amber-500 group-hover:text-white transition-all">
+                                            🛡️
+                                        </span>
+                                        <div>
+                                            <div className="font-bold">Staff, PINs & Audit Log</div>
+                                            <div className="text-xs text-slate-400 font-normal">Roles, PIN changes & security history</div>
+                                        </div>
+                                    </button>
+
+                                    <button
+                                        onClick={() => { setIsSidebarOpen(false); setShowTaxModal(true); }}
+                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
+                                    >
+                                        <span className="text-lg p-2 rounded-lg bg-sky-500/10 text-sky-400 group-hover:bg-sky-500 group-hover:text-white transition-all">
+                                            ⚙️
+                                        </span>
+                                        <div>
+                                            <div className="font-bold">Tax (GST) & Round-Off</div>
+                                            <div className="text-xs text-slate-400 font-normal">Configure CGST, SGST & rounding</div>
+                                        </div>
+                                    </button>
+
+                                    <div className="border-t border-slate-800 my-3"></div>
+                                </>
+                            )}
 
                             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-3 py-1">
                                 POS Views
@@ -1446,12 +1741,6 @@ export default function POS({
 
                         {/* Drawer Footer */}
                         <div className="p-4 border-t border-slate-800 space-y-2 bg-slate-950">
-                            <button
-                                onClick={() => { setIsSidebarOpen(false); onNavigate('lock'); }}
-                                className="w-full py-2.5 px-3 bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer border border-red-500/30"
-                            >
-                                🔒 Lock Terminal
-                            </button>
                             <div className="text-[10px] text-center text-slate-500">
                                 Dine360 POS • {effectiveRestaurantName}
                             </div>
@@ -1494,6 +1783,18 @@ export default function POS({
                             <span>👤 {currentUser?.name || 'Staff'} ({currentUser?.role === 'manager' ? 'Manager' : 'Cashier'})</span>
                         </div>
 
+                        {isManager && (
+                            <button
+                                type="button"
+                                onClick={() => setShowStaffAuditModal(true)}
+                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                                title="Staff, PINs & Audit Log"
+                            >
+                                <span>🛡️</span>
+                                <span>Staff & Audit</span>
+                            </button>
+                        )}
+
                         {/* Test Bell Sound Button */}
                         <button
                             type="button"
@@ -1524,14 +1825,6 @@ export default function POS({
                                 <span>🍽️</span> Dine In
                             </button>
                         </div>
-
-                        {/* Lock Terminal */}
-                        <button
-                            onClick={() => onNavigate('lock')}
-                            className="px-3 py-1.5 rounded-xl border border-red-200 text-xs font-bold text-red-600 bg-red-50 hover:bg-red-100 transition-colors flex items-center gap-1.5 cursor-pointer"
-                        >
-                            🔒 Lock
-                        </button>
                     </div>
                 </header>
 
@@ -1662,7 +1955,8 @@ export default function POS({
                             onShiftTable={handleShiftTable}
                             onMergeTables={handleMergeTables}
                             onUnlockTable={handleUnlockTable}
-                            onNavigate={onNavigate}
+                            onNavigate={isManager ? onNavigate : null}
+                            taxSettings={taxSettings}
                         />
                     )}
                 </div>
@@ -1689,6 +1983,29 @@ export default function POS({
                 onOpenSplitModal={() => handleOpenSplitModal(null, null)}
                 onUnlockTable={() => handleUnlockTable({ id: selectedTable, num: `Table ${selectedTable}` }, { ticket_id: activeTicketId })}
                 onBrowseMenu={() => setView('menu')}
+                deliveryPreOrders={deliveryPreOrders}
+                onPackPreOrder={handlePackPreOrder}
+                onSettlePreOrder={handleSettlePreOrder}
+                taxSettings={taxSettings}
+            />
+
+            <StaffAuditModal
+                isOpen={showStaffAuditModal}
+                onClose={() => setShowStaffAuditModal(false)}
+                currentUser={currentUser}
+            />
+
+            <TaxSettingsModal
+                isOpen={showTaxModal}
+                onClose={() => setShowTaxModal(false)}
+                restaurantId={effectiveRestaurantId}
+                currentSettings={taxSettings}
+                currentUser={currentUser}
+                onSaved={(saved) => {
+                    setTaxSettings(saved);
+                    setPrintStatus(`⚙️ Tax settings updated (${saved.gstEnabled ? `CGST ${saved.cgstRate}% + SGST ${saved.sgstRate}%` : 'GST Off'}, Round-Off ${saved.roundOffEnabled ? 'ON' : 'OFF'})`);
+                    setTimeout(() => setPrintStatus(null), 4000);
+                }}
             />
 
             {/* Split Billing & Multi-Tender Modal */}
@@ -1702,6 +2019,7 @@ export default function POS({
                     cgst={splitModalData.cgst}
                     sgst={splitModalData.sgst}
                     grandTotal={splitModalData.grandTotal}
+                    taxSettings={taxSettings}
                     activeTicketId={splitModalData.ticketId}
                     captain={captain}
                     onConfirmSettle={handleConfirmSettle}

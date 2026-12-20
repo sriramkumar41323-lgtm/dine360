@@ -10,8 +10,13 @@ export default function Receipt({ ticket }) {
         createdAt = null,
         cart = [],
         subtotal = 0,
+        discount = 0,
+        cgstRate = 2.5,
+        sgstRate = 2.5,
         cgst = 0,
         sgst = 0,
+        serviceCharge = 0,
+        roundOff = 0,
         grandTotal = 0,
         restaurantName = 'Dine360 POS',
         restaurantAddress = '',
@@ -106,22 +111,44 @@ export default function Receipt({ ticket }) {
             <div className="space-y-1 text-[11px] pt-1">
                 <div className="flex justify-between">
                     <span>Subtotal:</span>
-                    <span>₹{subtotal.toFixed(2)}</span>
+                    <span>₹{Number(subtotal).toFixed(2)}</span>
                 </div>
-                <div className="flex justify-between text-[10px] text-gray-700">
-                    <span>CGST (2.5%):</span>
-                    <span>₹{cgst.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between text-[10px] text-gray-700">
-                    <span>SGST (2.5%):</span>
-                    <span>₹{sgst.toFixed(2)}</span>
-                </div>
+                {Number(discount) > 0 && (
+                    <div className="flex justify-between text-[10px] text-gray-800">
+                        <span>Discount:</span>
+                        <span>-₹{Number(discount).toFixed(2)}</span>
+                    </div>
+                )}
+                {(Number(cgst) > 0 || Number(sgst) > 0) && (
+                    <>
+                        <div className="flex justify-between text-[10px] text-gray-700">
+                            <span>CGST ({Number(cgstRate)}%):</span>
+                            <span>₹{Number(cgst).toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between text-[10px] text-gray-700">
+                            <span>SGST ({Number(sgstRate)}%):</span>
+                            <span>₹{Number(sgst).toFixed(2)}</span>
+                        </div>
+                    </>
+                )}
+                {Number(serviceCharge) > 0 && (
+                    <div className="flex justify-between text-[10px] text-gray-700">
+                        <span>Service Charge:</span>
+                        <span>₹{Number(serviceCharge).toFixed(2)}</span>
+                    </div>
+                )}
+                {Number(roundOff) !== 0 && (
+                    <div className="flex justify-between text-[10px] text-gray-700">
+                        <span>Round-Off:</span>
+                        <span>{Number(roundOff) > 0 ? `+₹${Number(roundOff).toFixed(2)}` : `-₹${Math.abs(Number(roundOff)).toFixed(2)}`}</span>
+                    </div>
+                )}
                 <div className="text-center font-bold text-[10px] my-1">
                     ----------------------------------------
                 </div>
                 <div className="flex justify-between font-extrabold text-sm border-t border-b border-black py-1">
                     <span>GRAND TOTAL:</span>
-                    <span>₹{grandTotal.toFixed(2)}</span>
+                    <span>₹{Number(grandTotal).toFixed(2)}</span>
                 </div>
             </div>
 

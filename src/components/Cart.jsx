@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { getNextDailyTicket } from '../utils/ticketSequence';
+import { calculateBillTotals } from '../utils/taxSettings';
 
 const ipcRenderer = typeof window !== 'undefined' && window.require ? window.require('electron').ipcRenderer : null;
 
@@ -22,14 +23,26 @@ export default function Cart({
     onPrintBill,
     onOpenSplitModal,
     onUnlockTable,
-    onBrowseMenu
+    onBrowseMenu,
+    deliveryPreOrders = [],
+    onPackPreOrder,
+    onSettlePreOrder,
+    taxSettings = null
 }) {
     const [isProcessingHold, setIsProcessingHold] = useState(false);
 
-    const subtotal = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
-    const cgst = subtotal * 0.025;
-    const sgst = subtotal * 0.025;
-    const grandTotal = subtotal + cgst + sgst;
+    const totals = calculateBillTotals(cart, taxSettings);
+    const {
+        subtotal,
+        cgstRate,
+        sgstRate,
+        cgst,
+        sgst,
+        serviceChargeRate,
+        serviceCharge,
+        roundOff,
+        grandTotal
+    } = totals;
 
     const currentTableObj = tables.find(t => t.id === selectedTable);
     const tableNumber = currentTableObj ? (currentTableObj.num || String(currentTableObj.id)) : (selectedTable ? `T-${selectedTable}` : (orderType || 'Takeaway'));
@@ -62,6 +75,13 @@ export default function Cart({
             return;
         }
 
+        const newKotItems = cart.filter(i => !i.kot_printed || i.kot_printed === 0);
+        if (newKotItems.length === 0) {
+            alert("All items in cart have already been sent to Kitchen (No duplicate KOT).");
+            return;
+        }
+
+        if (isProcessingHold) return;
         setIsProcessingHold(true);
 
         const cartData = {
@@ -72,6 +92,10 @@ export default function Cart({
             selectedTable,
             subtotal,
             tax: cgst + sgst,
+            cgstRate,
+            sgstRate,
+            roundOff,
+            serviceCharge,
             grandTotal,
             grand_total: grandTotal,
             paymentMethod: 'Hold',
@@ -119,23 +143,26 @@ export default function Cart({
 
             const effectiveTicketId = holdRes.ticketId || activeTicketId;
 
-            // Print KOT - with station routing and captain info
+            // Print KOT - ONLY newly added (unsent) items go to kitchen/bar printers
             const printPayload = {
                 ...cartData,
+                cartItems: newKotItems,
+                items: newKotItems,
                 ticketId: effectiveTicketId,
                 activeTicketId: effectiveTicketId,
                 captain: captain || 'Captain Ramesh',
-                kotNumber: kotSequence
+                kotNumber: kotSequence,
+                isAddOn: hasExistingKOT
             };
 
             let printKotRes;
             if (ipcRenderer && ipcRenderer.invoke) {
-                printKotRes = await ipcRenderer.invoke('print-kot', printPayload, selectedPrinter || undefined);
+                printKotRes = await ipcRenderer.invoke('print-kot', printPayload, selectedPrinter || undefined, hasExistingKOT);
             } else if (window.electronAPI && window.electronAPI.printKot) {
-                printKotRes = await window.electronAPI.printKot(printPayload, selectedPrinter || undefined);
+                printKotRes = await window.electronAPI.printKot(printPayload, selectedPrinter || undefined, hasExistingKOT);
             } else {
-                console.log('Web fallback print-kot:', printPayload);
-                printKotRes = { success: true, message: 'KOT printed (Web simulation)' };
+                console.log('Web fallback print-kot (new items only):', printPayload);
+                printKotRes = { success: true, message: `KOT printed (${newKotItems.length} new item${newKotItems.length === 1 ? '' : 's'})` };
             }
 
             if (onHoldAndPrintSuccess) {
@@ -154,18 +181,33 @@ export default function Cart({
             {/* Cart Header */}
             <div className="p-4 border-b border-gray-200 space-y-3">
                 <div className="flex bg-gray-100 p-1 rounded-lg">
-                    {["Dine-In", "Takeaway", "Delivery"].map(type => (
-                        <button
-                            key={type}
-                            onClick={() => {
-                                if (setOrderType) setOrderType(type);
-                                if (type !== 'Dine-In' && onBrowseMenu) onBrowseMenu();
-                            }}
-                            className={`flex-1 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer ${orderType === type ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-900'}`}
-                        >
-                            {type}
-                        </button>
-                    ))}
+                    {["Dine-In", "Takeaway", "Delivery"].map(type => {
+                        const isDelivery = type === 'Delivery';
+                        const label = isDelivery ? 'Pre-Orders' : type;
+                        const pendingPackCount = isDelivery ? deliveryPreOrders.filter(o => !o.isKotPrinted).length : 0;
+                        const totalDeliveryCount = isDelivery ? deliveryPreOrders.length : 0;
+                        return (
+                            <button
+                                key={type}
+                                onClick={() => {
+                                    if (setOrderType) setOrderType(type);
+                                    if (type !== 'Dine-In' && onBrowseMenu) onBrowseMenu();
+                                }}
+                                className={`flex-1 py-1.5 text-xs font-bold rounded-md transition-all cursor-pointer flex items-center justify-center gap-1 ${orderType === type ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-900'}`}
+                            >
+                                <span>{label}</span>
+                                {isDelivery && totalDeliveryCount > 0 && (
+                                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                                        pendingPackCount > 0
+                                            ? 'bg-orange-500 text-white animate-pulse'
+                                            : 'bg-emerald-600 text-white'
+                                    }`}>
+                                        {totalDeliveryCount}
+                                    </span>
+                                )}
+                            </button>
+                        );
+                    })}
                 </div>
 
                 {/* Locked Table Header (No dropdown) */}
@@ -237,6 +279,102 @@ export default function Cart({
 
             {/* Cart Body / Items Area */}
             <div className="flex-1 overflow-auto p-4">
+                {/* Online Website Takeaway Pre-Orders Queue inside Delivery Section */}
+                {orderType === 'Delivery' && (
+                    <div className="mb-4 space-y-2.5">
+                        <div className="flex items-center justify-between px-1">
+                            <span className="text-[11px] font-black uppercase tracking-wider text-orange-600">
+                                🛵 Website Takeaway Pre-Orders ({deliveryPreOrders.length})
+                            </span>
+                            <span className="text-[10px] font-semibold text-gray-400">Pack for Pickup</span>
+                        </div>
+
+                        {deliveryPreOrders.length === 0 ? (
+                            <div className="p-4 rounded-xl border border-dashed border-gray-200 bg-gray-50 text-center text-xs text-gray-500">
+                                No incoming website takeaway pre-orders right now.
+                            </div>
+                        ) : (
+                            deliveryPreOrders.map(order => {
+                                const timeStr = order.created_at
+                                    ? new Date(order.created_at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true })
+                                    : '';
+                                return (
+                                    <div
+                                        key={order.id}
+                                        className={`p-3 rounded-xl border shadow-2xs space-y-2 ${
+                                            order.isKotPrinted
+                                                ? 'bg-emerald-50/60 border-emerald-300'
+                                                : 'bg-amber-50/80 border-orange-300'
+                                        }`}
+                                    >
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <span className="text-xs font-black text-gray-900 truncate">
+                                                        {order.customer_name || order.table_name || 'Takeaway Customer'}
+                                                    </span>
+                                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
+                                                        order.isKotPrinted
+                                                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                                            : 'bg-orange-100 text-orange-900 border border-orange-300 animate-pulse'
+                                                    }`}>
+                                                        {order.isKotPrinted ? '📦 Packing Ready' : '⏳ New — Pack Now'}
+                                                    </span>
+                                                </div>
+                                                <p className="text-[11px] text-gray-600 mt-0.5">
+                                                    {order.customer_phone ? `📞 ${order.customer_phone}` : ''}
+                                                    {order.customer_phone && order.table_name ? ' • ' : ''}
+                                                    {order.table_name && !order.table_name.startsWith('Takeaway -') ? order.table_name : ''}
+                                                    {timeStr ? ` • ${timeStr}` : ''}
+                                                </p>
+                                            </div>
+                                            <span className="text-sm font-black text-orange-600 shrink-0">
+                                                ₹{Number(order.total_amount || 0).toFixed(2)}
+                                            </span>
+                                        </div>
+
+                                        {/* Items to Pack */}
+                                        <div className="bg-white/90 rounded-lg border border-gray-200 p-2 space-y-1">
+                                            {(order.items || []).map((it, idx) => (
+                                                <div key={idx} className="flex items-center justify-between text-xs">
+                                                    <span className="font-bold text-gray-800">
+                                                        {it.qty}x {it.name}
+                                                    </span>
+                                                    <span className="text-gray-500 font-semibold">
+                                                        ₹{(Number(it.price || 0) * Number(it.qty || 1)).toFixed(2)}
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-2 pt-0.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => onPackPreOrder && onPackPreOrder(order)}
+                                                disabled={order.isKotPrinted}
+                                                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                                                    order.isKotPrinted
+                                                        ? 'bg-emerald-100 text-emerald-700 cursor-default'
+                                                        : 'bg-orange-500 hover:bg-orange-600 text-white shadow-xs'
+                                                }`}
+                                            >
+                                                {order.isKotPrinted ? '✓ KOT / Packed' : '📦 Print KOT & Pack'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => onSettlePreOrder && onSettlePreOrder(order)}
+                                                className="py-1.5 px-2 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1"
+                                            >
+                                                💳 Settle & Handover
+                                            </button>
+                                        </div>
+                                    </div>
+                                );
+                            })
+                        )}
+                    </div>
+                )}
+
                 {/* 1. Dine-In Empty State: No Table Selected */}
                 {orderType === 'Dine-In' && !selectedTable ? (
                     <div className="h-full flex flex-col items-center justify-center p-6 text-center select-none">
@@ -249,12 +387,14 @@ export default function Cart({
                         </p>
                     </div>
                 ) : cart.length === 0 ? (
+                    orderType === 'Delivery' && deliveryPreOrders.length > 0 ? null : (
                     /* 2. Table Selected but Cart has no items yet */
                     <div className="h-full flex flex-col items-center justify-center text-gray-400 font-medium gap-2 p-6 text-center select-none">
                         <span className="text-3xl">🛒</span>
                         <span className="text-sm font-bold text-gray-700">Cart is empty</span>
                         <span className="text-xs text-gray-400">Click items from menu to add</span>
                     </div>
+                    )
                 ) : (
                     /* 3. Cart Items List */
                     <div className="space-y-2.5">
@@ -321,14 +461,30 @@ export default function Cart({
                         <span>Subtotal</span>
                         <span className="font-semibold text-gray-900">₹{subtotal.toFixed(2)}</span>
                     </div>
-                    <div className="flex justify-between text-gray-600">
-                        <span>CGST (2.5%)</span>
-                        <span className="font-semibold text-gray-900">₹{cgst.toFixed(2)}</span>
-                    </div>
-                    <div className="flex justify-between text-gray-600">
-                        <span>SGST (2.5%)</span>
-                        <span className="font-semibold text-gray-900">₹{sgst.toFixed(2)}</span>
-                    </div>
+                    {(cgstRate > 0 || sgstRate > 0) && (
+                        <>
+                            <div className="flex justify-between text-gray-600">
+                                <span>CGST ({cgstRate}%)</span>
+                                <span className="font-semibold text-gray-900">₹{cgst.toFixed(2)}</span>
+                            </div>
+                            <div className="flex justify-between text-gray-600">
+                                <span>SGST ({sgstRate}%)</span>
+                                <span className="font-semibold text-gray-900">₹{sgst.toFixed(2)}</span>
+                            </div>
+                        </>
+                    )}
+                    {serviceCharge > 0 && (
+                        <div className="flex justify-between text-gray-600">
+                            <span>Service Charge ({serviceChargeRate}%)</span>
+                            <span className="font-semibold text-gray-900">₹{serviceCharge.toFixed(2)}</span>
+                        </div>
+                    )}
+                    {roundOff !== 0 && (
+                        <div className="flex justify-between text-gray-500">
+                            <span>Round-Off</span>
+                            <span className="font-semibold">{roundOff > 0 ? `+₹${roundOff.toFixed(2)}` : `-₹${Math.abs(roundOff).toFixed(2)}`}</span>
+                        </div>
+                    )}
                     <div className="border-t border-gray-200 pt-2 flex justify-between text-lg font-black text-gray-900">
                         <span>Grand Total</span>
                         <span className="text-orange-600">₹{grandTotal.toFixed(2)}</span>
