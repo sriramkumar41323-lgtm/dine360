@@ -1,182 +1,277 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from './supabaseClient';
 import { formatDisplayTicketNumber } from './utils/ticketSequence';
+import { getProfileSettingsSync } from './utils/restaurantSettings';
 
 const ipcRenderer = typeof window !== 'undefined' && window.require ? window.require('electron').ipcRenderer : null;
 
+function classifyChannel(orderType, tableNumber) {
+    const typeLower = String(orderType || '').toLowerCase();
+    const tableStr = String(tableNumber || '').trim();
+    if (typeLower === 'dine-in') return 'Dine-In';
+    if (typeLower === 'website' || /^takeaway\s*-\s*/i.test(tableStr) || /^web-/i.test(tableStr)) {
+        return 'Website';
+    }
+    return 'Takeaway';
+}
+
+function getIstDateString(daysAgo = 0) {
+    return new Date(Date.now() - daysAgo * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
 export default function AdminDashboard({ onNavigate, currentUser, restaurantId: propRestaurantId }) {
     const effectiveRestaurantId = propRestaurantId || localStorage.getItem('dine360_restaurant_id') || '';
+    const currency = getProfileSettingsSync(effectiveRestaurantId)?.currency || '₹';
+
     const [metrics, setMetrics] = useState(null);
     const [loading, setLoading] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
     const [filterType, setFilterType] = useState('All');
     const [selectedTicket, setSelectedTicket] = useState(null);
-    const [backupStatus, setBackupStatus] = useState(null);
+
+    // Operational read-only snapshots
+    const [pendingQueue, setPendingQueue] = useState([]);
+    const [lowStockItems, setLowStockItems] = useState([]);
+    const [totalInventoryCount, setTotalInventoryCount] = useState(0);
     const [reservations, setReservations] = useState([]);
-    const [isStoreOpen, setIsStoreOpen] = useState(true);
-    const [isTogglingStore, setIsTogglingStore] = useState(false);
-    const [storeStatusMsg, setStoreStatusMsg] = useState(null);
-    const [activeTab, setActiveTab] = useState('sales'); // 'sales' | 'reservations'
+    const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'reservations'
     const [resFilter, setResFilter] = useState('All');
     const [resSearch, setResSearch] = useState('');
 
-    // ─── Fetch Store Open/Closed Status ────────────────────────────────────────
-    const fetchStoreStatus = useCallback(async () => {
-        if (!effectiveRestaurantId) return;
+    // Sync status: 'synced' | 'pending' | 'offline'
+    const [syncState, setSyncState] = useState({
+        status: navigator.onLine ? 'synced' : 'offline',
+        pendingCount: 0,
+        lastChecked: null
+    });
+
+    const formatMoney = (val) => `${currency}${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const formatCompactMoney = (val) => `${currency}${Number(val || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+    // ─── Fetch Read-Only Operational Snapshots (Pending Orders, Low Stock, Reservations, Sync Check) ───
+    const fetchOperationalFeeds = useCallback(async (localTodayOrdersCount = null) => {
+        if (!effectiveRestaurantId || !navigator.onLine) {
+            setSyncState({
+                status: 'offline',
+                pendingCount: 0,
+                lastChecked: new Date().toISOString()
+            });
+            return;
+        }
+
         try {
-            const { data, error } = await supabase
-                .from('restaurants')
-                .select('is_active')
-                .eq('restaurant_id', effectiveRestaurantId)
-                .maybeSingle();
-            if (!error && data) {
-                if (typeof data.is_active === 'boolean') {
-                    setIsStoreOpen(data.is_active);
-                }
+            const todayIST = getIstDateString(0);
+
+            const [ordersRes, invRes, resvRes, cloudTodayRes] = await Promise.all([
+                supabase
+                    .from('restaurant_orders')
+                    .select('*')
+                    .eq('restaurant_id', effectiveRestaurantId)
+                    .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed', 'Preparing', 'Ready'])
+                    .order('created_at', { ascending: true }),
+                supabase
+                    .from('inventory')
+                    .select('id, item_id, name, category, stock_qty, is_active')
+                    .eq('restaurant_id', effectiveRestaurantId)
+                    .order('name', { ascending: true }),
+                supabase
+                    .from('table_reservations')
+                    .select('*')
+                    .eq('restaurant_id', effectiveRestaurantId)
+                    .order('booking_date', { ascending: false })
+                    .order('start_time', { ascending: true }),
+                supabase
+                    .from('sales_tickets')
+                    .select('ticket_id', { count: 'exact', head: true })
+                    .eq('restaurant_id', effectiveRestaurantId)
+                    .eq('status', 'paid')
+                    .gte('created_at', `${todayIST}T00:00:00+05:30`)
+            ]);
+
+            if (!ordersRes.error && ordersRes.data) {
+                setPendingQueue(ordersRes.data);
             }
+
+            if (!invRes.error && invRes.data) {
+                setTotalInventoryCount(invRes.data.length);
+                const flagged = invRes.data.filter(item => {
+                    const inactive = item.is_active === false || item.is_available === false;
+                    const lowQty = item.stock_qty !== null && item.stock_qty !== undefined && Number(item.stock_qty) <= 10;
+                    return inactive || lowQty;
+                });
+                setLowStockItems(flagged);
+            }
+
+            if (!resvRes.error && resvRes.data) {
+                setReservations(resvRes.data);
+            }
+
+            const cloudCount = typeof cloudTodayRes?.count === 'number' ? cloudTodayRes.count : null;
+            const diff = (localTodayOrdersCount !== null && cloudCount !== null && localTodayOrdersCount > cloudCount)
+                ? (localTodayOrdersCount - cloudCount)
+                : 0;
+
+            setSyncState({
+                status: diff > 0 ? 'pending' : 'synced',
+                pendingCount: diff,
+                lastChecked: new Date().toISOString()
+            });
         } catch (err) {
-            console.error('Error fetching store status:', err);
+            console.warn('Operational feeds check error:', err);
+            setSyncState({
+                status: 'offline',
+                pendingCount: 0,
+                lastChecked: new Date().toISOString()
+            });
         }
     }, [effectiveRestaurantId]);
 
-    // ─── Toggle Store Open/Closed Online ────────────────────────────────────────
-    const handleToggleStoreStatus = async () => {
-        if (!effectiveRestaurantId) return;
-        setIsTogglingStore(true);
-        try {
-            const nextState = !isStoreOpen;
-            const { error } = await supabase
-                .from('restaurants')
-                .update({ is_active: nextState, updated_at: new Date().toISOString() })
-                .eq('restaurant_id', effectiveRestaurantId);
-            if (error) throw error;
-            setIsStoreOpen(nextState);
-            setStoreStatusMsg(nextState ? 'Store is now OPEN online for customers' : 'Store is now CLOSED online (Bookings blocked)');
-            setTimeout(() => setStoreStatusMsg(null), 3500);
-        } catch (err) {
-            console.error('Failed to toggle store status:', err);
-            alert('Failed to update store status. Check connection.');
-        } finally {
-            setIsTogglingStore(false);
-        }
-    };
-
-    // ─── Fetch All Table Reservations (Scoped by restaurant_id) ─────────────────
-    const fetchReservations = useCallback(async () => {
+    // ─── Browser-Only Fallback (when not running inside Electron SQLite) ───
+    const fetchBrowserFallbackMetrics = useCallback(async () => {
         if (!effectiveRestaurantId) {
-            setReservations([]);
+            setMetrics(null);
+            setLoading(false);
             return;
         }
         try {
-            const { data, error } = await supabase
-                .from('table_reservations')
-                .select('*')
-                .eq('restaurant_id', effectiveRestaurantId)
-                .order('booking_date', { ascending: false })
-                .order('start_time', { ascending: true });
-            if (!error && data) {
-                setReservations(data);
-            }
+            const todayDate = getIstDateString(0);
+            const yesterdayDate = getIstDateString(1);
+
+            const [{ data: cloudTickets }, { data: cloudItems }] = await Promise.all([
+                supabase
+                    .from('sales_tickets')
+                    .select('*')
+                    .eq('restaurant_id', effectiveRestaurantId)
+                    .eq('status', 'paid')
+                    .order('created_at', { ascending: false })
+                    .limit(300),
+                supabase
+                    .from('sales_ticket_items')
+                    .select('*')
+                    .eq('restaurant_id', effectiveRestaurantId)
+            ]);
+
+            const itemsByTicket = {};
+            (cloudItems || []).forEach(ti => {
+                if (!itemsByTicket[ti.ticket_id]) itemsByTicket[ti.ticket_id] = [];
+                itemsByTicket[ti.ticket_id].push(ti);
+            });
+
+            const toIstDay = (iso) => {
+                try {
+                    return new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+                } catch {
+                    return '';
+                }
+            };
+
+            const todayTickets = (cloudTickets || []).filter(t => toIstDay(t.created_at) === todayDate);
+            const yesterdayTickets = (cloudTickets || []).filter(t => toIstDay(t.created_at) === yesterdayDate);
+
+            const computeSet = (list) => {
+                const paymentBreakup = { cash: 0, upi: 0, card: 0, other: 0 };
+                let total_revenue = 0;
+                let subtotal = 0;
+                let tax = 0;
+                let dine_in_revenue = 0, dine_in_orders = 0;
+                let takeaway_revenue = 0, takeaway_orders = 0;
+                let website_revenue = 0, website_orders = 0;
+
+                list.forEach(t => {
+                    const grand = Number(t.grand_total || 0);
+                    total_revenue += grand;
+                    subtotal += Number(t.subtotal || 0);
+                    tax += Number(t.tax || 0);
+
+                    const ch = classifyChannel(t.order_type, t.table_number);
+                    if (ch === 'Dine-In') { dine_in_orders++; dine_in_revenue += grand; }
+                    else if (ch === 'Website') { website_orders++; website_revenue += grand; }
+                    else { takeaway_orders++; takeaway_revenue += grand; }
+
+                    const pm = String(t.payment_method || 'Cash');
+                    const cashM = pm.match(/Cash:\s*₹?([\d.]+)/i);
+                    const upiM = pm.match(/UPI:\s*₹?([\d.]+)/i);
+                    const cardM = pm.match(/Card:\s*₹?([\d.]+)/i);
+                    if (cashM || upiM || cardM) {
+                        if (cashM) paymentBreakup.cash += Number(cashM[1] || 0);
+                        if (upiM) paymentBreakup.upi += Number(upiM[1] || 0);
+                        if (cardM) paymentBreakup.card += Number(cardM[1] || 0);
+                    } else if (/upi/i.test(pm)) paymentBreakup.upi += grand;
+                    else if (/card/i.test(pm)) paymentBreakup.card += grand;
+                    else if (/cash/i.test(pm)) paymentBreakup.cash += grand;
+                    else paymentBreakup.other += grand;
+                });
+
+                return {
+                    summary: {
+                        total_revenue,
+                        total_orders: list.length,
+                        avg_order_value: list.length ? total_revenue / list.length : 0,
+                        subtotal,
+                        tax,
+                        dine_in_orders,
+                        dine_in_revenue,
+                        takeaway_orders,
+                        takeaway_revenue,
+                        website_orders,
+                        website_revenue
+                    },
+                    paymentBreakup
+                };
+            };
+
+            const todaySet = computeSet(todayTickets);
+            const yestSet = computeSet(yesterdayTickets);
+
+            const itemMap = {};
+            todayTickets.forEach(t => {
+                (itemsByTicket[t.ticket_id] || []).forEach(ti => {
+                    const key = ti.item_name || 'Item';
+                    if (!itemMap[key]) itemMap[key] = { name: key, category: 'General', total_qty: 0, total_sales: 0 };
+                    itemMap[key].total_qty += Number(ti.quantity || 1);
+                    itemMap[key].total_sales += Number(ti.price_at_time || 0) * Number(ti.quantity || 1);
+                });
+            });
+
+            const recentTickets = todayTickets.map(t => ({
+                ...t,
+                item_summary: (itemsByTicket[t.ticket_id] || []).map(i => `${i.item_name} (x${i.quantity || 1})`).join(', ')
+            }));
+
+            setMetrics({
+                summary: {
+                    ...todaySet.summary,
+                    today_revenue: todaySet.summary.total_revenue,
+                    today_orders: todaySet.summary.total_orders,
+                    yesterday_revenue: yestSet.summary.total_revenue,
+                    yesterday_orders: yestSet.summary.total_orders,
+                    today_date: todayDate,
+                    yesterday_date: yesterdayDate
+                },
+                paymentBreakup: todaySet.paymentBreakup,
+                yesterdaySummary: yestSet.summary,
+                topItems: Object.values(itemMap).sort((a, b) => b.total_qty - a.total_qty).slice(0, 5),
+                categories: [],
+                pendingLocalTickets: [],
+                recentTickets
+            });
+            await fetchOperationalFeeds(todayTickets.length);
         } catch (err) {
-            console.error('Error loading table reservations:', err);
+            console.error('Browser fallback dashboard error:', err);
+        } finally {
+            setLoading(false);
         }
-    }, [effectiveRestaurantId]);
+    }, [effectiveRestaurantId, fetchOperationalFeeds]);
 
-    // ─── Update Reservation Status (Confirmed / Completed / Cancelled) ──────────
-    const handleUpdateReservationStatus = async (id, newStatus) => {
-        try {
-            const { error } = await supabase
-                .from('table_reservations')
-                .update({ status: newStatus })
-                .eq('restaurant_id', effectiveRestaurantId)
-                .eq('id', id);
-            if (error) throw error;
-            setReservations(prev => prev.map(r => r.id === id ? { ...r, status: newStatus } : r));
-        } catch (err) {
-            console.error('Error updating reservation:', err);
-            alert('Could not update reservation status.');
-        }
-    };
-
-    // ─── Delete Reservation ─────────────────────────────────────────────────────
-    const handleDeleteReservation = async (id) => {
-        if (!window.confirm('Are you sure you want to delete this table reservation?')) return;
-        try {
-            const { error } = await supabase
-                .from('table_reservations')
-                .delete()
-                .eq('restaurant_id', effectiveRestaurantId)
-                .eq('id', id);
-            if (error) throw error;
-            setReservations(prev => prev.filter(r => r.id !== id));
-        } catch (err) {
-            console.error('Error deleting reservation:', err);
-            alert('Could not delete reservation.');
-        }
-    };
-
-    useEffect(() => {
-        fetchStoreStatus();
-        fetchReservations();
-        if (!effectiveRestaurantId) return;
-
-        // Scoped Realtime subscription for instant multi-device syncing
-        const resChannel = supabase
-            .channel(`admin_dashboard_realtime_${effectiveRestaurantId}`)
-            .on('postgres_changes', {
-                event: '*',
-                schema: 'public',
-                table: 'table_reservations',
-                filter: `restaurant_id=eq.${effectiveRestaurantId}`
-            }, () => {
-                fetchReservations();
-            })
-            .on('postgres_changes', {
-                event: '*',
-                schema: 'public',
-                table: 'restaurants',
-                filter: `restaurant_id=eq.${effectiveRestaurantId}`
-            }, () => {
-                fetchStoreStatus();
-            })
-            .subscribe();
-
-        return () => {
-            supabase.removeChannel(resChannel);
-        };
-    }, [fetchStoreStatus, fetchReservations, effectiveRestaurantId]);
-
-    const handleManualBackup = async () => {
-        setBackupStatus('Creating Backup...');
-        try {
-            let result = null;
-            if (ipcRenderer && ipcRenderer.invoke) {
-                result = await ipcRenderer.invoke('trigger-manual-backup');
-            } else if (window.electronAPI && window.electronAPI.triggerManualBackup) {
-                result = await window.electronAPI.triggerManualBackup();
-            } else {
-                result = { success: true, fileName: 'dine360_backup_mock.sqlite' };
-            }
-
-            if (result && result.success) {
-                setBackupStatus(`Saved: ${result.fileName || 'Success'}`);
-                setTimeout(() => setBackupStatus(null), 4000);
-            } else {
-                setBackupStatus(`Backup Failed: ${result?.error || 'Error'}`);
-            }
-        } catch (err) {
-            console.error('Backup error:', err);
-            setBackupStatus('Backup Error');
-        }
-    };
-
-    const loadDataFromIPC = useCallback((showLoadingSpinner = false) => {
-        if (showLoadingSpinner) setLoading(true);
+    // ─── Primary Dashboard Load: Local SQLite Truth (Matches Reports Export 100%) ───
+    const loadDashboardMetrics = useCallback((showSpinner = false) => {
+        if (showSpinner) setLoading(true);
 
         if (ipcRenderer) {
             ipcRenderer.once('get-dashboard-data-response', (event, response) => {
                 if (response && response.success) {
                     setMetrics(response.data);
+                    fetchOperationalFeeds(response.data?.summary?.today_orders ?? 0);
                 }
                 setLoading(false);
             });
@@ -186,244 +281,109 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                 if (cleanup) cleanup();
                 if (res && res.success) {
                     setMetrics(res.data);
+                    fetchOperationalFeeds(res.data?.summary?.today_orders ?? 0);
                 }
                 setLoading(false);
             });
             window.electronAPI.getDashboardData();
         } else {
-            fetchDashboardFromSupabase();
+            fetchBrowserFallbackMetrics();
         }
-    }, []);
-
-    // ─── Direct Supabase Dashboard Fetch (Browser Mode, Scoped by restaurant_id) ──
-    const fetchDashboardFromSupabase = useCallback(async () => {
-        if (!effectiveRestaurantId) {
-            setLoading(false);
-            return;
-        }
-        setLoading(true);
-        try {
-            // 1. Fetch completed QR orders strictly for this restaurant
-            const { data: qrOrders } = await supabase
-                .from('restaurant_orders')
-                .select('*')
-                .eq('restaurant_id', effectiveRestaurantId)
-                .eq('status', 'Completed')
-                .order('created_at', { ascending: false });
-
-            // 2. Fetch settled cashier tickets strictly for this restaurant
-            const { data: cashierTickets } = await supabase
-                .from('sales_tickets')
-                .select('*')
-                .eq('restaurant_id', effectiveRestaurantId)
-                .eq('status', 'paid')
-                .order('created_at', { ascending: false });
-
-            // 3. Fetch ticket items strictly for this restaurant
-            const { data: ticketItems } = await supabase
-                .from('sales_ticket_items')
-                .select('*')
-                .eq('restaurant_id', effectiveRestaurantId);
-
-            // 4. Fetch menu/inventory strictly for this restaurant
-            const { data: inventoryItems } = await supabase
-                .from('inventory')
-                .select('item_id, name, category')
-                .eq('restaurant_id', effectiveRestaurantId);
-
-            const itemCatLookup = {};
-            (inventoryItems || []).forEach(inv => {
-                if (inv.name) itemCatLookup[inv.name.trim().toLowerCase()] = inv.category;
-                if (inv.item_id) itemCatLookup[`id_${inv.item_id}`] = inv.category;
-            });
-
-            // Map cashier ticket items by ticket_id for Items Summary
-            const itemsByTicket = {};
-            (ticketItems || []).forEach(ti => {
-                if (!itemsByTicket[ti.ticket_id]) itemsByTicket[ti.ticket_id] = [];
-                itemsByTicket[ti.ticket_id].push(`${ti.item_name} (x${ti.quantity || 1})`);
-            });
-
-            // Indian Standard Time (IST) Today date calculation in 'YYYY-MM-DD'
-            const todayIST = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-            const isTodayInIST = (isoStr) => {
-                if (!isoStr) return false;
-                try {
-                    return new Date(isoStr).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) === todayIST;
-                } catch {
-                    return false;
-                }
-            };
-
-            // ── Aggregate Cashier Tickets (includes all settled Dine-In/QR & Takeaway orders) ──
-            const cashList = (cashierTickets || []);
-            const cashRevenue = cashList.reduce((s, t) => s + Number(t.grand_total || 0), 0);
-            const cashToday = cashList.filter(t => isTodayInIST(t.created_at));
-            const cashTodayRevenue = cashToday.reduce((s, t) => s + Number(t.grand_total || 0), 0);
-            const cashDineIn = cashList.filter(t => t.order_type === 'Dine-In');
-            const cashTakeaway = cashList.filter(t => t.order_type !== 'Dine-In');
-
-            // ── Aggregate Legacy QR Orders NOT already recorded in sales_tickets (prevents double counting) ──
-            const qrList = (qrOrders || []).filter(o => {
-                const oTime = new Date(o.updated_at || o.created_at).getTime();
-                const oTable = String(o.table_name || '').toLowerCase().trim();
-                return !cashList.some(t => {
-                    const tTime = new Date(t.created_at).getTime();
-                    const tTable = String(t.table_number || '').toLowerCase().trim();
-                    return (!oTable || !tTable || oTable === tTable || tTable.includes(oTable) || oTable.includes(tTable))
-                        && Math.abs(tTime - oTime) < 120000;
-                });
-            });
-            const qrRevenue = qrList.reduce((s, o) => s + Number(o.total_amount || 0), 0);
-            const qrToday = qrList.filter(o => isTodayInIST(o.created_at));
-            const qrTodayRevenue = qrToday.reduce((s, o) => s + Number(o.total_amount || 0), 0);
-            const qrDineIn = qrList.filter(o => (o.order_type || 'Dine-In') === 'Dine-In');
-            const qrTakeaway = qrList.filter(o => (o.order_type || '') !== 'Dine-In');
-
-            const totalRevenue = qrRevenue + cashRevenue;
-            const totalOrders = qrList.length + cashList.length;
-            const todayRevenue = qrTodayRevenue + cashTodayRevenue;
-            const todayOrders = qrToday.length + cashToday.length;
-
-            // ── Top Items from ticket_items + QR JSON items ──
-            const itemMap = {};
-
-            // From cashier sales_ticket_items
-            (ticketItems || []).forEach(i => {
-                const key = i.item_name || 'Unknown';
-                const cat = itemCatLookup[key.trim().toLowerCase()] || itemCatLookup[`id_${i.item_id}`] || 'Main Course';
-                if (!itemMap[key]) itemMap[key] = { name: key, category: cat, total_qty: 0, total_sales: 0 };
-                itemMap[key].total_qty += Number(i.quantity || 1);
-                itemMap[key].total_sales += Number(i.price_at_time || 0) * Number(i.quantity || 1);
-            });
-
-            // From QR restaurant_orders JSON items
-            qrList.forEach(order => {
-                let items = order.items;
-                if (typeof items === 'string') { try { items = JSON.parse(items); } catch { items = []; } }
-                (items || []).forEach(i => {
-                    const key = i.name || 'Unknown';
-                    const cat = i.category || itemCatLookup[key.trim().toLowerCase()] || 'Main Course';
-                    if (!itemMap[key]) itemMap[key] = { name: key, category: cat, total_qty: 0, total_sales: 0 };
-                    itemMap[key].total_qty += Number(i.qty || i.quantity || 1);
-                    itemMap[key].total_sales += Number(i.price || 0) * Number(i.qty || i.quantity || 1);
-                });
-            });
-
-            const allItems = Object.values(itemMap);
-            const topItems = [...allItems].sort((a, b) => b.total_sales - a.total_sales).slice(0, 8);
-
-            // ── Category aggregation ──
-            const catMap = {};
-            allItems.forEach(i => {
-                const cat = (i.category && i.category !== '-') ? i.category : 'General';
-                if (!catMap[cat]) catMap[cat] = { category: cat, total_qty: 0, total_sales: 0 };
-                catMap[cat].total_qty += i.total_qty;
-                catMap[cat].total_sales += i.total_sales;
-            });
-            const categories = Object.values(catMap).sort((a, b) => b.total_sales - a.total_sales);
-
-            // ── Recent Tickets (QR + Cashier merged, sorted by date) ──
-            const recentQR = qrList.slice(0, 20).map(o => {
-                let items = o.items;
-                if (typeof items === 'string') { try { items = JSON.parse(items); } catch { items = []; } }
-                const summary = (items || []).map(i => `${i.name} (x${i.qty || i.quantity || 1})`).join(', ');
-                return {
-                    ticket_id: `QR-${o.id?.slice(0, 6)}`,
-                    order_type: o.order_type || 'Dine-In',
-                    table_number: o.table_name || '-',
-                    subtotal: Number(o.total_amount || 0),
-                    tax: 0,
-                    grand_total: Number(o.total_amount || 0),
-                    payment_method: 'QR Order',
-                    created_at: o.created_at,
-                    item_summary: summary || 'QR Order'
-                };
-            });
-
-            const recentCash = cashList.slice(0, 20).map(t => {
-                const summary = itemsByTicket[t.ticket_id]?.join(', ');
-                return {
-                    ticket_id: t.ticket_id,
-                    order_type: t.order_type,
-                    table_number: t.table_number || '-',
-                    subtotal: Number(t.subtotal || 0),
-                    tax: Number(t.tax || 0),
-                    grand_total: Number(t.grand_total || 0),
-                    payment_method: t.payment_method || 'Cash',
-                    created_at: t.created_at,
-                    item_summary: summary || t.item_summary || 'Cashier Order'
-                };
-            });
-
-            const recentTickets = [...recentQR, ...recentCash]
-                .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-                .slice(0, 30);
-
-            // In Electron mode, if cloud has 0 orders yet, check local SQLite fallback for offline history
-            if (totalOrders === 0 && (ipcRenderer || window.electronAPI?.getDashboardData)) {
-                return false;
-            }
-
-            setMetrics({
-                summary: {
-                    total_revenue: totalRevenue,
-                    total_orders: totalOrders,
-                    avg_order_value: totalOrders > 0 ? totalRevenue / totalOrders : 0,
-                    dine_in_revenue: qrDineIn.reduce((s, o) => s + Number(o.total_amount || 0), 0) +
-                                     cashDineIn.reduce((s, t) => s + Number(t.grand_total || 0), 0),
-                    takeaway_revenue: qrTakeaway.reduce((s, o) => s + Number(o.total_amount || 0), 0) +
-                                      cashTakeaway.reduce((s, t) => s + Number(t.grand_total || 0), 0),
-                    today_revenue: todayRevenue,
-                    today_orders: todayOrders
-                },
-                topItems,
-                categories,
-                recentTickets
-            });
-            return true;
-        } catch (err) {
-            console.error('Dashboard Supabase fetch error:', err);
-            return false;
-        } finally {
-            setLoading(false);
-        }
-    }, [effectiveRestaurantId]);
-
-    const loadDashboardMetrics = useCallback(async (showSpinner = false) => {
-        if (navigator.onLine && effectiveRestaurantId) {
-            const loadedFromCloud = await fetchDashboardFromSupabase();
-            if (loadedFromCloud) return;
-        }
-        if (ipcRenderer || window.electronAPI?.getDashboardData) {
-            loadDataFromIPC(showSpinner);
-        }
-    }, [effectiveRestaurantId, fetchDashboardFromSupabase, loadDataFromIPC]);
+    }, [fetchBrowserFallbackMetrics, fetchOperationalFeeds]);
 
     useEffect(() => {
         loadDashboardMetrics(true);
-    }, [loadDashboardMetrics]);
 
+        const handleOnline = () => fetchOperationalFeeds(metrics?.summary?.today_orders ?? null);
+        const handleOffline = () => setSyncState(prev => ({ ...prev, status: 'offline' }));
+        window.addEventListener('online', handleOnline);
+        window.addEventListener('offline', handleOffline);
+
+        let channel = null;
+        if (effectiveRestaurantId) {
+            channel = supabase
+                .channel(`owner_dashboard_live_${effectiveRestaurantId}`)
+                .on('postgres_changes', {
+                    event: '*',
+                    schema: 'public',
+                    table: 'restaurant_orders',
+                    filter: `restaurant_id=eq.${effectiveRestaurantId}`
+                }, () => {
+                    fetchOperationalFeeds(metrics?.summary?.today_orders ?? null);
+                })
+                .on('postgres_changes', {
+                    event: '*',
+                    schema: 'public',
+                    table: 'inventory',
+                    filter: `restaurant_id=eq.${effectiveRestaurantId}`
+                }, () => {
+                    fetchOperationalFeeds(metrics?.summary?.today_orders ?? null);
+                })
+                .on('postgres_changes', {
+                    event: '*',
+                    schema: 'public',
+                    table: 'table_reservations',
+                    filter: `restaurant_id=eq.${effectiveRestaurantId}`
+                }, () => {
+                    fetchOperationalFeeds(metrics?.summary?.today_orders ?? null);
+                })
+                .subscribe();
+        }
+
+        return () => {
+            window.removeEventListener('online', handleOnline);
+            window.removeEventListener('offline', handleOffline);
+            if (channel) supabase.removeChannel(channel);
+        };
+    }, [effectiveRestaurantId, loadDashboardMetrics]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Derived dashboard values (exact SQLite Today & Yesterday parity)
     const summary = metrics?.summary || {};
-    const topItems = metrics?.topItems || [];
+    const paymentBreakup = metrics?.paymentBreakup || { cash: 0, upi: 0, card: 0, other: 0 };
+    const yesterdaySummary = metrics?.yesterdaySummary || { total_revenue: 0, total_orders: 0 };
+    const topItems = (metrics?.topItems || []).slice(0, 5);
     const categories = metrics?.categories || [];
+    const pendingLocalTickets = metrics?.pendingLocalTickets || [];
     const recentTickets = metrics?.recentTickets || [];
 
+    const todayRev = Number(summary.today_revenue ?? summary.total_revenue ?? 0);
+    const yestRev = Number(yesterdaySummary.total_revenue ?? summary.yesterday_revenue ?? 0);
+    const revDiff = todayRev - yestRev;
+    const revPct = yestRev > 0 ? ((revDiff / yestRev) * 100) : null;
+
+    const totalPay = Math.max(
+        Number(paymentBreakup.cash || 0) + Number(paymentBreakup.upi || 0) + Number(paymentBreakup.card || 0) + Number(paymentBreakup.other || 0),
+        1
+    );
+    const totalChannel = Math.max(todayRev, 1);
+
+    // Combine online pending orders + offline open local tables
+    const takeawayQueueOrders = pendingQueue.filter(o => {
+        const ot = String(o.order_type || '').toLowerCase();
+        const tn = String(o.table_name || '').toLowerCase();
+        return ot === 'takeaway' || ot === 'website' || ot === 'delivery' || tn.startsWith('takeaway');
+    });
+    const qrPendingDineIn = pendingQueue.filter(o => !takeawayQueueOrders.includes(o));
+
     const filteredTickets = recentTickets.filter(t => {
-        const matchesType = filterType === 'All' || t.order_type === filterType;
+        const channel = classifyChannel(t.order_type, t.table_number);
+        const matchesType = filterType === 'All' || channel === filterType;
         const matchesSearch = searchQuery === '' ||
-            t.ticket_id.toString().includes(searchQuery) ||
-            (t.item_summary && t.item_summary.toLowerCase().includes(searchQuery.toLowerCase()));
+            String(t.ticket_id).includes(searchQuery) ||
+            (t.item_summary && t.item_summary.toLowerCase().includes(searchQuery.toLowerCase())) ||
+            (t.table_number && t.table_number.toLowerCase().includes(searchQuery.toLowerCase()));
         return matchesType && matchesSearch;
     });
 
-    const maxCategorySales = Math.max(...categories.map(c => c.total_sales || 0), 1);
+    const maxCategorySales = Math.max(...categories.map(c => Number(c.total_sales || 0)), 1);
 
-    // Format timestamps to clean Indian Standard Time (IST)
     const formatIST = (isoString) => {
         if (!isoString) return 'N/A';
         try {
-            return new Date(isoString).toLocaleString('en-IN', {
+            const parsed = typeof isoString === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(isoString)
+                ? new Date(`${isoString.replace(' ', 'T')}Z`)
+                : new Date(isoString);
+            return parsed.toLocaleString('en-IN', {
                 timeZone: 'Asia/Kolkata',
                 day: '2-digit',
                 month: 'short',
@@ -437,7 +397,6 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
         }
     };
 
-    // Helper to format 24h TIME string to 12h AM/PM
     const formatTime12h = (timeStr) => {
         if (!timeStr) return '';
         try {
@@ -456,19 +415,16 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
         if (!startTime) return 'Not Specified';
         const s = formatTime12h(startTime);
         if (!endTime) return `${s} (Approx 75m)`;
-        const e = formatTime12h(endTime);
-        return `${s} – ${e}`;
+        return `${s} – ${formatTime12h(endTime)}`;
     };
 
-    const todayDateIST = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-
+    const todayDateIST = getIstDateString(0);
     const filteredReservations = reservations.filter(r => {
         const q = (resSearch || '').toLowerCase().trim();
         const matchesSearch = !q ||
             (r.customer_name && r.customer_name.toLowerCase().includes(q)) ||
             (r.phone && r.phone.includes(q)) ||
             (r.table_id && r.table_id.toLowerCase().includes(q));
-
         if (!matchesSearch) return false;
         if (resFilter === 'Today') return r.booking_date === todayDateIST;
         if (resFilter === 'Confirmed') return r.status === 'Confirmed' || r.status === 'Pending';
@@ -480,90 +436,91 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
     const activeReservationsCount = reservations.filter(r => r.status === 'Confirmed' || r.status === 'Pending').length;
     const todayReservationsCount = reservations.filter(r => r.booking_date === todayDateIST).length;
 
+    const parseOrderItems = (rawItems) => {
+        if (Array.isArray(rawItems)) return rawItems;
+        if (typeof rawItems === 'string') {
+            try { return JSON.parse(rawItems); } catch { return []; }
+        }
+        return [];
+    };
+
     return (
         <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
-            {/* Top Navigation Bar */}
-            <header className="bg-white border-b border-gray-200 px-8 py-4 flex justify-between items-center shadow-sm sticky top-0 z-20">
+            {/* Read-Only Header — View Only, Zero Settings / Billing Actions */}
+            <header className="bg-white border-b border-gray-200 px-6 lg:px-8 py-4 flex flex-wrap justify-between items-center gap-4 shadow-sm sticky top-0 z-20">
                 <div className="flex items-center gap-4">
                     <button
+                        type="button"
                         onClick={() => onNavigate('pos')}
-                        className="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 transition-colors flex items-center gap-2 font-semibold text-sm cursor-pointer"
+                        className="px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 transition-colors flex items-center gap-2 font-bold text-xs cursor-pointer"
                     >
                         ← Back to POS
                     </button>
                     <div>
-                        <h1 className="text-2xl font-bold text-gray-900">Admin Sales Dashboard</h1>
-                        <p className="text-xs text-gray-500 font-medium">Real-time revenue metrics & Table Reservations audit</p>
+                        <h1 className="text-xl lg:text-2xl font-black text-gray-900 tracking-tight">Owner Sales Dashboard</h1>
+                        <p className="text-xs text-gray-500 font-medium">
+                            Today ({todayDateIST}) at a glance • Matches Reports Export (SQLite Truth)
+                        </p>
                     </div>
                 </div>
 
                 <div className="flex items-center gap-3">
-                    <div className="bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 flex items-center gap-2 text-xs font-semibold text-slate-700">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                        <span>👤 {currentUser?.name || 'Staff'} ({currentUser?.role === 'manager' ? 'Manager' : 'Cashier'})</span>
+                    {/* Sync Status Pill */}
+                    <div
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-2 ${
+                            syncState.status === 'synced'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : syncState.status === 'pending'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                        }`}
+                        title={metrics?.lastBackupTime ? `Last SQLite Backup: ${formatIST(metrics.lastBackupTime)}` : 'Local SQLite database active'}
+                    >
+                        <span className={`w-2 h-2 rounded-full ${
+                            syncState.status === 'synced' ? 'bg-emerald-500' : syncState.status === 'pending' ? 'bg-amber-500 animate-pulse' : 'bg-rose-500'
+                        }`} />
+                        <span>
+                            {syncState.status === 'synced'
+                                ? 'Synced'
+                                : syncState.status === 'pending'
+                                    ? `Pending Sync (${syncState.pendingCount})`
+                                    : 'Offline (SQLite Active)'}
+                        </span>
                     </div>
 
-                    {/* Store Open / Closed Status Live Toggle */}
-                    <button
-                        onClick={handleToggleStoreStatus}
-                        disabled={isTogglingStore}
-                        className={`px-3 py-1.5 rounded-lg border font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer shadow-xs ${
-                            isStoreOpen 
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100' 
-                                : 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100 animate-pulse'
-                        }`}
-                        title="Click to toggle restaurant Open/Closed status on website"
-                    >
-                        <span className={`w-2.5 h-2.5 rounded-full ${isStoreOpen ? 'bg-emerald-500 ring-2 ring-emerald-200' : 'bg-rose-500 ring-2 ring-rose-200'}`}></span>
-                        <span>{isTogglingStore ? 'Updating...' : isStoreOpen ? '🟢 Store: OPEN' : '🔴 Store: CLOSED'}</span>
-                    </button>
+                    <div className="bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200 flex items-center gap-2 text-xs font-bold text-slate-700">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                        <span>👤 {currentUser?.name || 'Manager'}</span>
+                    </div>
 
-                    {backupStatus && (
-                        <span className="text-xs font-bold text-blue-700 bg-blue-50 px-3 py-1.5 rounded-lg border border-blue-200 animate-pulse">
-                            {backupStatus}
-                        </span>
-                    )}
                     <button
-                        onClick={handleManualBackup}
-                        className="px-4 py-2 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-semibold text-sm transition-all flex items-center gap-1.5 cursor-pointer"
-                    >
-                        💾 Backup Now
-                    </button>
-                    <button
-                        onClick={() => onNavigate('inventory')}
-                        className="px-4 py-2 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 font-semibold text-sm transition-all flex items-center gap-1.5 cursor-pointer"
-                    >
-                        📦 Manage Inventory
-                    </button>
-                    <button
-                        onClick={() => {
-                            loadDashboardMetrics(true);
-                            fetchReservations();
-                            fetchStoreStatus();
-                        }}
-                        className="px-4 py-2 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 font-semibold text-sm transition-all flex items-center gap-1.5 cursor-pointer"
+                        type="button"
+                        onClick={() => loadDashboardMetrics(true)}
+                        className="px-4 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer"
                     >
                         🔄 Refresh
                     </button>
                 </div>
             </header>
 
-            {/* Subheader Tab Navigation */}
-            <div className="bg-white border-b border-gray-200 px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            {/* Subheader Tabs (Read-Only) */}
+            <div className="bg-white border-b border-gray-200 px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
                 <div className="flex items-center gap-2">
                     <button
-                        onClick={() => setActiveTab('sales')}
-                        className={`px-4 py-2 rounded-lg font-bold text-xs md:text-sm transition-all flex items-center gap-2 cursor-pointer ${
-                            activeTab === 'sales'
+                        type="button"
+                        onClick={() => setActiveTab('overview')}
+                        className={`px-4 py-2 rounded-lg font-bold text-xs transition-all flex items-center gap-2 cursor-pointer ${
+                            activeTab === 'overview'
                                 ? 'bg-emerald-600 text-white shadow-xs'
                                 : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                         }`}
                     >
-                        <span>📊 Sales & Financials</span>
+                        <span>📊 Today Overview</span>
                     </button>
                     <button
+                        type="button"
                         onClick={() => setActiveTab('reservations')}
-                        className={`px-4 py-2 rounded-lg font-bold text-xs md:text-sm transition-all flex items-center gap-2 cursor-pointer ${
+                        className={`px-4 py-2 rounded-lg font-bold text-xs transition-all flex items-center gap-2 cursor-pointer ${
                             activeTab === 'reservations'
                                 ? 'bg-emerald-600 text-white shadow-xs'
                                 : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
@@ -571,107 +528,78 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                     >
                         <span>🍽️ Table Reservations</span>
                         {activeReservationsCount > 0 && (
-                            <span className="bg-amber-400 text-slate-900 text-xs px-2 py-0.5 rounded-full font-extrabold shadow-xs">
+                            <span className="bg-amber-400 text-slate-900 text-[11px] px-2 py-0.5 rounded-full font-extrabold">
                                 {activeReservationsCount}
                             </span>
                         )}
                     </button>
                 </div>
 
-                <div className="flex items-center gap-3 text-xs">
-                    {storeStatusMsg && (
-                        <span className="font-bold px-3 py-1 bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-full animate-pulse">
-                            ✓ {storeStatusMsg}
-                        </span>
-                    )}
-                    <span className="text-gray-500 font-medium hidden sm:inline">
-                        Online Booking Status: <strong className={isStoreOpen ? 'text-emerald-700' : 'text-rose-700'}>{isStoreOpen ? 'Accepting Reservations' : 'Online Store Closed'}</strong>
-                    </span>
+                <div className="text-[11px] text-gray-500 font-medium">
+                    Read-only dashboard • Billing & Settings inside POS / Menu (`☰`)
                 </div>
             </div>
 
             {loading ? (
                 <div className="flex-1 flex items-center justify-center p-12">
                     <div className="text-center">
-                        <div className="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
-                        <p className="text-gray-600 font-medium text-sm">Loading Sales Metrics...</p>
+                        <div className="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+                        <p className="text-gray-600 font-semibold text-sm">Loading Dashboard Metrics...</p>
                     </div>
                 </div>
             ) : (
-                <main className="flex-1 p-8 max-w-7xl w-full mx-auto space-y-8">
+                <main className="flex-1 p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
                     {activeTab === 'reservations' ? (
                         <div className="space-y-6">
-                            {/* Reservation Stat Cards */}
+                            {/* Read-Only Reservation Stats */}
                             <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
-                                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
                                     <span className="text-xs font-bold uppercase tracking-wider text-gray-400">Total Bookings</span>
                                     <div className="text-3xl font-extrabold text-gray-900 mt-2">{reservations.length}</div>
-                                    <span className="text-xs text-gray-500 mt-2">All time customer bookings</span>
                                 </div>
-                                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
-                                    <span className="text-xs font-bold uppercase tracking-wider text-blue-500">Today's Bookings</span>
+                                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                                    <span className="text-xs font-bold uppercase tracking-wider text-blue-500">Today&apos;s Bookings</span>
                                     <div className="text-3xl font-extrabold text-blue-700 mt-2">{todayReservationsCount}</div>
-                                    <span className="text-xs text-gray-500 mt-2">Reserved for {todayDateIST}</span>
                                 </div>
-                                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
                                     <span className="text-xs font-bold uppercase tracking-wider text-emerald-500">Active / Confirmed</span>
                                     <div className="text-3xl font-extrabold text-emerald-700 mt-2">{activeReservationsCount}</div>
-                                    <span className="text-xs text-gray-500 mt-2">Awaiting customer arrival</span>
                                 </div>
-                                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
                                     <span className="text-xs font-bold uppercase tracking-wider text-gray-400">Completed / Cancelled</span>
                                     <div className="text-3xl font-extrabold text-gray-600 mt-2">
                                         {reservations.filter(r => r.status === 'Completed' || r.status === 'Cancelled').length}
                                     </div>
-                                    <span className="text-xs text-gray-500 mt-2">Finished or released tables</span>
                                 </div>
                             </div>
 
-                            {/* Reservations Table Container */}
+                            {/* Read-Only Reservations Table */}
                             <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-                                <div className="px-6 py-5 border-b border-gray-100 bg-gray-50 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                                <div className="px-6 py-4 border-b border-gray-100 bg-gray-50 flex flex-col md:flex-row md:items-center justify-between gap-4">
                                     <div>
-                                        <h3 className="font-bold text-gray-900 text-lg flex items-center gap-2">
-                                            <span>🍽️ Table Reservations Audit</span>
-                                            <span className="text-xs font-semibold px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full">
-                                                Live Sync
-                                            </span>
-                                        </h3>
-                                        <p className="text-xs text-gray-500">View reserved tables, scheduled time ranges & conflict preventions</p>
+                                        <h3 className="font-bold text-gray-900 text-base">Table Reservations (Read-Only)</h3>
+                                        <p className="text-xs text-gray-500">Live booked slots synced from website &amp; POS</p>
                                     </div>
-
                                     <div className="flex flex-wrap items-center gap-3">
-                                        <div className="flex bg-white border border-gray-200 rounded-lg p-1 text-xs font-semibold text-gray-600">
-                                            {['All', 'Today', 'Confirmed', 'Completed', 'Cancelled'].map((f) => (
+                                        <div className="flex bg-white border border-gray-200 rounded-lg p-1 text-xs font-semibold">
+                                            {['All', 'Today', 'Confirmed', 'Completed', 'Cancelled'].map(f => (
                                                 <button
                                                     key={f}
+                                                    type="button"
                                                     onClick={() => setResFilter(f)}
-                                                    className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
-                                                        resFilter === f
-                                                            ? 'bg-emerald-600 text-white shadow-xs'
-                                                            : 'hover:bg-gray-100 text-gray-600'
-                                                    }`}
+                                                    className={`px-3 py-1 rounded-md cursor-pointer ${resFilter === f ? 'bg-emerald-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}
                                                 >
                                                     {f}
                                                 </button>
                                             ))}
                                         </div>
-
                                         <input
                                             type="text"
                                             placeholder="Search table, name, phone..."
                                             value={resSearch}
                                             onChange={(e) => setResSearch(e.target.value)}
-                                            className="px-3 py-1.5 bg-white border border-gray-200 rounded-lg text-sm text-gray-800 focus:outline-none w-56 font-medium"
+                                            className="px-3 py-1.5 bg-white border border-gray-200 rounded-lg text-xs text-gray-800 focus:outline-none w-52 font-medium"
                                         />
-
-                                        <button
-                                            onClick={fetchReservations}
-                                            className="p-2 bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 rounded-lg text-xs font-bold transition-all cursor-pointer"
-                                            title="Reload Reservations"
-                                        >
-                                            🔄
-                                        </button>
                                     </div>
                                 </div>
 
@@ -679,99 +607,469 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                     <table className="w-full text-left text-sm text-gray-600">
                                         <thead className="bg-gray-100 text-gray-700 uppercase text-xs font-bold tracking-wider">
                                             <tr>
-                                                <th className="px-6 py-3.5">Table</th>
-                                                <th className="px-6 py-3.5">Customer</th>
-                                                <th className="px-6 py-3.5">Booking Date</th>
-                                                <th className="px-6 py-3.5">Reserved Time Window</th>
-                                                <th className="px-6 py-3.5">Party Size</th>
-                                                <th className="px-6 py-3.5">Status</th>
-                                                <th className="px-6 py-3.5 text-right">Actions</th>
+                                                <th className="px-6 py-3">Table</th>
+                                                <th className="px-6 py-3">Customer</th>
+                                                <th className="px-6 py-3">Booking Date</th>
+                                                <th className="px-6 py-3">Reserved Window</th>
+                                                <th className="px-6 py-3">Guests</th>
+                                                <th className="px-6 py-3">Status</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-gray-100">
                                             {filteredReservations.length === 0 ? (
                                                 <tr>
-                                                    <td colSpan="7" className="text-center py-12 text-gray-400 font-medium">
-                                                        <div className="text-3xl mb-2">🍽️</div>
-                                                        No reservations found matching the current filter.
+                                                    <td colSpan="6" className="text-center py-10 text-gray-400 font-medium">
+                                                        No reservations found matching current filter.
                                                     </td>
                                                 </tr>
                                             ) : (
-                                                filteredReservations.map((r) => {
-                                                    const isToday = r.booking_date === todayDateIST;
-                                                    return (
-                                                        <tr key={r.id} className="hover:bg-gray-50/80 transition-colors">
-                                                            <td className="px-6 py-4">
-                                                                <span className="px-3 py-1 bg-indigo-50 text-indigo-700 font-extrabold rounded-lg border border-indigo-200 text-xs">
-                                                                    {r.table_id || 'Table'}
-                                                                </span>
-                                                            </td>
-                                                            <td className="px-6 py-4">
-                                                                <div className="font-bold text-gray-900">{r.customer_name || 'Guest'}</div>
-                                                                <a
-                                                                    href={`tel:${r.phone}`}
-                                                                    className="text-xs font-semibold text-emerald-600 hover:underline flex items-center gap-1 mt-0.5"
-                                                                >
-                                                                    📞 {r.phone}
-                                                                </a>
-                                                            </td>
-                                                            <td className="px-6 py-4">
-                                                                <div className="font-semibold text-gray-800 flex items-center gap-1.5">
-                                                                    <span>{r.booking_date}</span>
-                                                                    {isToday && (
-                                                                        <span className="px-2 py-0.5 bg-blue-100 text-blue-700 text-[10px] font-extrabold rounded-full">
-                                                                            TODAY
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-                                                                <div className="text-[11px] text-gray-400">
-                                                                    Booked {formatIST(r.created_at)}
-                                                                </div>
-                                                            </td>
-                                                            <td className="px-6 py-4">
-                                                                <div className="px-2.5 py-1 bg-amber-50 border border-amber-200 text-amber-900 font-extrabold text-xs rounded-md inline-block">
-                                                                    ⏰ {formatReservationSlot(r.start_time, r.end_time)}
-                                                                </div>
-                                                            </td>
-                                                            <td className="px-6 py-4 font-semibold text-gray-700">
-                                                                👥 {r.guests || 2} Persons
-                                                            </td>
-                                                            <td className="px-6 py-4">
-                                                                <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                                                                    r.status === 'Confirmed' || r.status === 'Pending'
-                                                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                                                        : r.status === 'Completed'
+                                                filteredReservations.map(r => (
+                                                    <tr key={r.id} className="hover:bg-gray-50/80">
+                                                        <td className="px-6 py-3.5">
+                                                            <span className="px-2.5 py-1 bg-indigo-50 text-indigo-700 font-extrabold rounded-lg border border-indigo-200 text-xs">
+                                                                {r.table_id || 'Table'}
+                                                            </span>
+                                                        </td>
+                                                        <td className="px-6 py-3.5">
+                                                            <div className="font-bold text-gray-900">{r.customer_name || 'Guest'}</div>
+                                                            <div className="text-xs text-gray-500">{r.phone}</div>
+                                                        </td>
+                                                        <td className="px-6 py-3.5 font-semibold text-gray-800">{r.booking_date}</td>
+                                                        <td className="px-6 py-3.5">
+                                                            <span className="px-2.5 py-1 bg-amber-50 border border-amber-200 text-amber-900 font-bold text-xs rounded-md">
+                                                                {formatReservationSlot(r.start_time, r.end_time)}
+                                                            </span>
+                                                        </td>
+                                                        <td className="px-6 py-3.5 font-semibold">{r.guests || 2} Persons</td>
+                                                        <td className="px-6 py-3.5">
+                                                            <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                                                                r.status === 'Confirmed' || r.status === 'Pending'
+                                                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                                    : r.status === 'Completed'
                                                                         ? 'bg-blue-50 text-blue-700 border border-blue-200'
                                                                         : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                                            }`}>
+                                                                {r.status || 'Confirmed'}
+                                                            </span>
+                                                        </td>
+                                                    </tr>
+                                                ))
+                                            )}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    ) : (
+                        <>
+                            {/* ROW 1: Today Hero Sales + Yesterday Compare + Payment Breakup + Channel Breakup */}
+                            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                                {/* 1 & 2. Ee Roju Sales (Big Number) + Ninna Sales Tho Compare */}
+                                <div className="bg-gradient-to-br from-emerald-600 to-emerald-700 text-white p-6 rounded-2xl shadow-md flex flex-col justify-between">
+                                    <div>
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-xs font-bold uppercase tracking-wider text-emerald-100">
+                                                Today&apos;s Sales (Ee Roju)
+                                            </span>
+                                            <span className="px-2 py-0.5 bg-white/20 rounded-full text-[11px] font-bold">
+                                                {summary.today_orders || 0} Bills
+                                            </span>
+                                        </div>
+
+                                        <div className="text-4xl lg:text-5xl font-black tracking-tight mt-3">
+                                            {formatMoney(todayRev)}
+                                        </div>
+
+                                        <div className="mt-4 flex flex-wrap items-center gap-2">
+                                            {revPct === null ? (
+                                                <span className="px-2.5 py-1 rounded-lg bg-white/15 text-xs font-bold text-emerald-50">
+                                                    Yesterday: {formatMoney(0)} (0 bills)
+                                                </span>
+                                            ) : (
+                                                <span className={`px-2.5 py-1 rounded-lg text-xs font-extrabold flex items-center gap-1 ${
+                                                    revDiff >= 0 ? 'bg-emerald-950/35 text-emerald-200' : 'bg-rose-950/50 text-rose-200'
+                                                }`}>
+                                                    <span>{revDiff >= 0 ? '▲' : '▼'}</span>
+                                                    <span>{revDiff >= 0 ? '+' : ''}{revPct.toFixed(1)}% vs Yesterday</span>
+                                                    <span className="opacity-80">({revDiff >= 0 ? '+' : ''}{formatCompactMoney(revDiff)})</span>
+                                                </span>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="mt-5 pt-4 border-t border-white/20 grid grid-cols-3 gap-2 text-xs">
+                                        <div>
+                                            <span className="text-emerald-200 block text-[11px]">Yesterday</span>
+                                            <strong className="font-bold">{formatCompactMoney(yestRev)}</strong>
+                                            <span className="text-emerald-100/80 block text-[10px]">{yesterdaySummary.total_orders || 0} bills</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-emerald-200 block text-[11px]">Avg Bill</span>
+                                            <strong className="font-bold">{formatCompactMoney(summary.avg_order_value || 0)}</strong>
+                                        </div>
+                                        <div>
+                                            <span className="text-emerald-200 block text-[11px]">GST Collected</span>
+                                            <strong className="font-bold">{formatCompactMoney(summary.tax || 0)}</strong>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* 3. Cash / UPI / Card Payment Breakup */}
+                                <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                                    <div>
+                                        <div className="flex items-center justify-between mb-4">
+                                            <h3 className="font-bold text-gray-900 text-base">Payment Breakup (Today)</h3>
+                                            <span className="text-[11px] font-bold text-gray-400 uppercase">Cash • UPI • Card</span>
+                                        </div>
+
+                                        <div className="space-y-3.5">
+                                            {[
+                                                { label: '💵 Cash', amount: Number(paymentBreakup.cash || 0), bar: 'bg-emerald-500' },
+                                                { label: '📱 UPI / QR', amount: Number(paymentBreakup.upi || 0), bar: 'bg-indigo-500' },
+                                                { label: '💳 Card', amount: Number(paymentBreakup.card || 0), bar: 'bg-amber-500' },
+                                                ...(Number(paymentBreakup.other || 0) > 0
+                                                    ? [{ label: '🧾 Other', amount: Number(paymentBreakup.other || 0), bar: 'bg-slate-400' }]
+                                                    : [])
+                                            ].map(row => {
+                                                const pct = todayRev > 0 ? Math.round((row.amount / totalPay) * 100) : 0;
+                                                return (
+                                                    <div key={row.label} className="space-y-1">
+                                                        <div className="flex justify-between text-xs font-bold">
+                                                            <span className="text-gray-700">{row.label}</span>
+                                                            <span className="text-gray-900">
+                                                                {formatMoney(row.amount)} <span className="text-gray-400 font-semibold">({pct}%)</span>
+                                                            </span>
+                                                        </div>
+                                                        <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
+                                                            <div className={`${row.bar} h-full rounded-full transition-all`} style={{ width: `${pct}%` }} />
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+
+                                    <div className="mt-4 pt-3 border-t border-gray-100 flex justify-between text-xs font-bold text-gray-600">
+                                        <span>Total Settled</span>
+                                        <span className="text-gray-900">{formatMoney(todayRev)}</span>
+                                    </div>
+                                </div>
+
+                                {/* 4. Dine-In / Takeaway / Website Order Channel Breakup */}
+                                <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                                    <div>
+                                        <div className="flex items-center justify-between mb-4">
+                                            <h3 className="font-bold text-gray-900 text-base">Channel Breakup (Today)</h3>
+                                            <span className="text-[11px] font-bold text-gray-400 uppercase">Dine-In • Takeaway • Web</span>
+                                        </div>
+
+                                        <div className="space-y-3.5">
+                                            {[
+                                                {
+                                                    label: '🍽️ Dine-In Tables',
+                                                    orders: Number(summary.dine_in_orders || 0),
+                                                    amount: Number(summary.dine_in_revenue || 0),
+                                                    bar: 'bg-blue-500'
+                                                },
+                                                {
+                                                    label: '🛍️ Counter Takeaway',
+                                                    orders: Number(summary.takeaway_orders || 0),
+                                                    amount: Number(summary.takeaway_revenue || 0),
+                                                    bar: 'bg-orange-500'
+                                                },
+                                                {
+                                                    label: '🌐 Website Pre-Orders',
+                                                    orders: Number(summary.website_orders || 0),
+                                                    amount: Number(summary.website_revenue || 0),
+                                                    bar: 'bg-purple-500'
+                                                }
+                                            ].map(ch => {
+                                                const pct = todayRev > 0 ? Math.round((ch.amount / totalChannel) * 100) : 0;
+                                                return (
+                                                    <div key={ch.label} className="space-y-1">
+                                                        <div className="flex justify-between text-xs font-bold">
+                                                            <span className="text-gray-700">
+                                                                {ch.label} <span className="text-gray-400 font-semibold">({ch.orders})</span>
+                                                            </span>
+                                                            <span className="text-gray-900">{formatMoney(ch.amount)}</span>
+                                                        </div>
+                                                        <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
+                                                            <div className={`${ch.bar} h-full rounded-full transition-all`} style={{ width: `${pct}%` }} />
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+
+                                    <div className="mt-4 pt-3 border-t border-gray-100 flex justify-between text-xs font-bold text-gray-600">
+                                        <span>Total Orders Today</span>
+                                        <span className="text-emerald-700">{summary.today_orders || 0} Orders</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* ROW 2: Top 5 Items | Pending Orders (Takeaway Queue + Open Tables) | Low Stock */}
+                            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                                {/* 5. Top 5 Items (Today) */}
+                                <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
+                                    <div className="px-5 py-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
+                                        <h3 className="font-bold text-gray-900 text-sm">🏆 Top 5 Items (Today)</h3>
+                                        <span className="text-[11px] text-gray-400 font-semibold">By Quantity</span>
+                                    </div>
+                                    <div className="p-5 flex-1 divide-y divide-gray-100">
+                                        {topItems.length === 0 ? (
+                                            <p className="text-xs text-gray-400 text-center py-8 font-medium">No items sold today yet.</p>
+                                        ) : (
+                                            topItems.map((item, idx) => (
+                                                <div key={`${item.name}-${idx}`} className="py-2.5 flex items-center justify-between first:pt-0 last:pb-0">
+                                                    <div className="flex items-center gap-2.5 min-w-0">
+                                                        <span className={`w-6 h-6 rounded-full shrink-0 flex items-center justify-center text-[11px] font-extrabold ${
+                                                            idx === 0 ? 'bg-amber-100 text-amber-800' : idx === 1 ? 'bg-gray-200 text-gray-700' : 'bg-orange-50 text-orange-700'
+                                                        }`}>
+                                                            {idx + 1}
+                                                        </span>
+                                                        <div className="truncate">
+                                                            <div className="font-bold text-gray-800 text-xs truncate">{item.name}</div>
+                                                            <div className="text-[11px] text-gray-400">{item.category}</div>
+                                                        </div>
+                                                    </div>
+                                                    <div className="text-right shrink-0 ml-2">
+                                                        <span className="block font-extrabold text-gray-900 text-xs">{item.total_qty} sold</span>
+                                                        <span className="text-[11px] text-emerald-600 font-bold">{formatCompactMoney(item.total_sales)}</span>
+                                                    </div>
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* 6. Pending Orders (Takeaway Queue + Active Dine-In) */}
+                                <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
+                                    <div className="px-5 py-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
+                                        <h3 className="font-bold text-gray-900 text-sm">⏳ Pending Orders &amp; Takeaway Queue</h3>
+                                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                                            (takeawayQueueOrders.length + qrPendingDineIn.length + pendingLocalTickets.length) > 0
+                                                ? 'bg-orange-100 text-orange-800'
+                                                : 'bg-gray-100 text-gray-500'
+                                        }`}>
+                                            {takeawayQueueOrders.length + qrPendingDineIn.length + pendingLocalTickets.length}
+                                        </span>
+                                    </div>
+                                    <div className="p-5 flex-1 space-y-3 max-h-72 overflow-y-auto">
+                                        {takeawayQueueOrders.length === 0 && qrPendingDineIn.length === 0 && pendingLocalTickets.length === 0 ? (
+                                            <p className="text-xs text-gray-400 text-center py-8 font-medium">All queues clear — no pending orders right now.</p>
+                                        ) : (
+                                            <>
+                                                {takeawayQueueOrders.map(order => {
+                                                    const items = parseOrderItems(order.items);
+                                                    return (
+                                                        <div key={`tq-${order.id}`} className="p-3 rounded-xl border border-purple-200 bg-purple-50/60">
+                                                            <div className="flex justify-between items-start gap-2">
+                                                                <div>
+                                                                    <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-purple-200 text-purple-900">
+                                                                        Takeaway Queue
+                                                                    </span>
+                                                                    <div className="font-bold text-gray-900 text-xs mt-1">
+                                                                        {order.customer_name || order.table_name || 'Customer'}
+                                                                        {order.customer_phone ? ` (${order.customer_phone})` : ''}
+                                                                    </div>
+                                                                </div>
+                                                                <span className="font-extrabold text-xs text-gray-900">{formatCompactMoney(order.total_amount || 0)}</span>
+                                                            </div>
+                                                            <div className="text-[11px] text-gray-600 mt-1 truncate">
+                                                                {items.map(i => `${i.name} x${i.qty || i.quantity || 1}`).join(', ') || 'Pre-order items'}
+                                                            </div>
+                                                            <div className="text-[10px] font-bold text-purple-700 mt-1">
+                                                                Status: {order.status || 'Pending'}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+
+                                                {qrPendingDineIn.map(order => {
+                                                    const items = parseOrderItems(order.items);
+                                                    return (
+                                                        <div key={`qr-${order.id}`} className="p-3 rounded-xl border border-amber-200 bg-amber-50/60">
+                                                            <div className="flex justify-between items-center">
+                                                                <span className="font-bold text-gray-900 text-xs">
+                                                                    🍽️ {order.table_name || `Table ${order.table_id}`} (QR)
+                                                                </span>
+                                                                <span className="font-extrabold text-xs text-gray-900">{formatCompactMoney(order.total_amount || 0)}</span>
+                                                            </div>
+                                                            <div className="text-[11px] text-gray-600 mt-1 truncate">
+                                                                {items.map(i => `${i.name} x${i.qty || i.quantity || 1}`).join(', ')}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+
+                                                {pendingLocalTickets.map(t => (
+                                                    <div key={`loc-${t.ticket_id}`} className="p-3 rounded-xl border border-blue-200 bg-blue-50/50">
+                                                        <div className="flex justify-between items-center">
+                                                            <span className="font-bold text-gray-900 text-xs">
+                                                                🪑 Table {t.table_number || t.order_type} (Open Bill)
+                                                            </span>
+                                                            <span className="font-extrabold text-xs text-gray-900">{formatCompactMoney(t.grand_total || 0)}</span>
+                                                        </div>
+                                                        <div className="text-[11px] text-gray-600 mt-1 truncate">{t.item_summary || 'Open KOT items'}</div>
+                                                    </div>
+                                                ))}
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {/* 7. Low Stock & Unavailable Items */}
+                                <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
+                                    <div className="px-5 py-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
+                                        <h3 className="font-bold text-gray-900 text-sm">📦 Low Stock / Off Items</h3>
+                                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                                            lowStockItems.length > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
+                                        }`}>
+                                            {lowStockItems.length > 0 ? `${lowStockItems.length} Alert` : 'OK'}
+                                        </span>
+                                    </div>
+                                    <div className="p-5 flex-1 max-h-72 overflow-y-auto divide-y divide-gray-100">
+                                        {lowStockItems.length === 0 ? (
+                                            <div className="text-center py-8">
+                                                <div className="text-2xl mb-1">✅</div>
+                                                <p className="text-xs font-bold text-emerald-700">
+                                                    {totalInventoryCount > 0 ? `All ${totalInventoryCount} menu items are active & in stock` : 'No low stock alerts right now'}
+                                                </p>
+                                            </div>
+                                        ) : (
+                                            lowStockItems.map(item => {
+                                                const isOff = item.is_active === false || item.is_available === false;
+                                                return (
+                                                    <div key={item.id || item.item_id} className="py-2.5 flex items-center justify-between first:pt-0 last:pb-0">
+                                                        <div>
+                                                            <div className="font-bold text-gray-900 text-xs">{item.name}</div>
+                                                            <div className="text-[11px] text-gray-400">{item.category}</div>
+                                                        </div>
+                                                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                                                            isOff ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'
+                                                        }`}>
+                                                            {isOff ? 'Turned Off' : `Qty: ${item.stock_qty}`}
+                                                        </span>
+                                                    </div>
+                                                );
+                                            })
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* ROW 3: Category Sales (Today) */}
+                            {categories.length > 0 && (
+                                <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+                                    <div className="px-6 py-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
+                                        <h3 className="font-bold text-gray-900 text-base">Sales by Category (Today)</h3>
+                                        <span className="text-xs text-gray-400 font-medium">Gross Item Revenue</span>
+                                    </div>
+                                    <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        {categories.map((cat, idx) => {
+                                            const percent = Math.round((Number(cat.total_sales || 0) / maxCategorySales) * 100);
+                                            return (
+                                                <div key={idx} className="space-y-1.5">
+                                                    <div className="flex justify-between text-xs">
+                                                        <span className="font-bold text-gray-800">{cat.category}</span>
+                                                        <span className="font-semibold text-gray-600">{formatMoney(cat.total_sales)} ({cat.total_qty} qty)</span>
+                                                    </div>
+                                                    <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
+                                                        <div className="bg-emerald-500 h-full rounded-full" style={{ width: `${percent}%` }} />
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* ROW 4: Today's Bills Table (Exact Match with Reports Export) */}
+                            <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+                                <div className="px-6 py-4 border-b border-gray-100 bg-gray-50 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                                    <div>
+                                        <h3 className="font-bold text-gray-900 text-base">Today&apos;s Settled Bills</h3>
+                                        <p className="text-xs text-gray-500">Exact records from local SQLite `tickets` matching CSV/PDF Reports Export</p>
+                                    </div>
+
+                                    <div className="flex items-center gap-3">
+                                        <select
+                                            value={filterType}
+                                            onChange={(e) => setFilterType(e.target.value)}
+                                            className="px-3 py-1.5 bg-white border border-gray-200 rounded-lg text-xs font-bold text-gray-700 focus:outline-none"
+                                        >
+                                            <option value="All">All Channels</option>
+                                            <option value="Dine-In">Dine-In</option>
+                                            <option value="Takeaway">Counter Takeaway</option>
+                                            <option value="Website">Website Pre-Order</option>
+                                        </select>
+
+                                        <input
+                                            type="text"
+                                            placeholder="Search Ticket #, table or item..."
+                                            value={searchQuery}
+                                            onChange={(e) => setSearchQuery(e.target.value)}
+                                            className="px-3 py-1.5 bg-white border border-gray-200 rounded-lg text-xs text-gray-800 focus:outline-none w-56 font-medium"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-left text-sm text-gray-600">
+                                        <thead className="bg-gray-100 text-gray-700 uppercase text-xs font-bold tracking-wider">
+                                            <tr>
+                                                <th className="px-6 py-3">Ticket #</th>
+                                                <th className="px-6 py-3">Channel</th>
+                                                <th className="px-6 py-3">Table / Customer</th>
+                                                <th className="px-6 py-3">Items Summary</th>
+                                                <th className="px-6 py-3">Payment</th>
+                                                <th className="px-6 py-3">Grand Total</th>
+                                                <th className="px-6 py-3">Time</th>
+                                                <th className="px-6 py-3 text-right">View</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-gray-100">
+                                            {filteredTickets.length === 0 ? (
+                                                <tr>
+                                                    <td colSpan="8" className="text-center py-8 text-gray-400 font-medium text-xs">
+                                                        No settled bills today matching criteria.
+                                                    </td>
+                                                </tr>
+                                            ) : (
+                                                filteredTickets.map(t => {
+                                                    const ch = classifyChannel(t.order_type, t.table_number);
+                                                    return (
+                                                        <tr key={t.ticket_id} className="hover:bg-gray-50/80 transition-colors">
+                                                            <td className="px-6 py-3.5 font-bold text-gray-900" title={`ID: ${t.ticket_id}`}>
+                                                                {formatDisplayTicketNumber(t.ticket_id)}
+                                                            </td>
+                                                            <td className="px-6 py-3.5">
+                                                                <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+                                                                    ch === 'Dine-In'
+                                                                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                                                        : ch === 'Website'
+                                                                            ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                                                            : 'bg-amber-50 text-amber-700 border-amber-200'
                                                                 }`}>
-                                                                    {r.status || 'Confirmed'}
+                                                                    {ch}
                                                                 </span>
                                                             </td>
-                                                            <td className="px-6 py-4 text-right space-x-1.5 whitespace-nowrap">
-                                                                {r.status !== 'Completed' && (
-                                                                    <button
-                                                                        onClick={() => handleUpdateReservationStatus(r.id, 'Completed')}
-                                                                        className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded font-semibold text-xs transition-colors cursor-pointer"
-                                                                        title="Mark table freed & completed"
-                                                                    >
-                                                                        ✓ Complete
-                                                                    </button>
-                                                                )}
-                                                                {r.status !== 'Cancelled' && (
-                                                                    <button
-                                                                        onClick={() => handleUpdateReservationStatus(r.id, 'Cancelled')}
-                                                                        className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded font-semibold text-xs transition-colors cursor-pointer"
-                                                                        title="Cancel this reservation"
-                                                                    >
-                                                                        ✕ Cancel
-                                                                    </button>
-                                                                )}
+                                                            <td className="px-6 py-3.5 font-semibold text-gray-700 text-xs">{t.table_number || '-'}</td>
+                                                            <td className="px-6 py-3.5 max-w-xs truncate font-medium text-gray-700 text-xs">
+                                                                {t.item_summary || 'No item details'}
+                                                            </td>
+                                                            <td className="px-6 py-3.5 font-semibold text-gray-700 text-xs">{t.payment_method || 'Cash'}</td>
+                                                            <td className="px-6 py-3.5 font-extrabold text-emerald-600">{formatMoney(t.grand_total)}</td>
+                                                            <td className="px-6 py-3.5 text-xs text-gray-500">{formatIST(t.created_at)}</td>
+                                                            <td className="px-6 py-3.5 text-right">
                                                                 <button
-                                                                    onClick={() => handleDeleteReservation(r.id)}
-                                                                    className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded font-semibold text-xs transition-colors cursor-pointer"
-                                                                    title="Delete record permanently"
+                                                                    type="button"
+                                                                    onClick={() => setSelectedTicket(t)}
+                                                                    className="px-3 py-1 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded font-semibold text-xs cursor-pointer"
                                                                 >
-                                                                    🗑
+                                                                    Details
                                                                 </button>
                                                             </td>
                                                         </tr>
@@ -782,252 +1080,12 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                     </table>
                                 </div>
                             </div>
-                        </div>
-                    ) : (
-                        <>
-                            {/* Key Metrics Cards */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                        <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
-                            <div>
-                                <span className="text-xs font-bold uppercase tracking-wider text-gray-400">Total Revenue</span>
-                                <div className="text-3xl font-extrabold text-gray-900 mt-2">
-                                    ₹{Number(summary.total_revenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </div>
-                            </div>
-                            <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500 font-medium">
-                                <span>Dine-In: ₹{Number(summary.dine_in_revenue || 0).toLocaleString('en-IN')}</span>
-                                <span>Takeaway: ₹{Number(summary.takeaway_revenue || 0).toLocaleString('en-IN')}</span>
-                            </div>
-                        </div>
-
-                        <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
-                            <div>
-                                <span className="text-xs font-bold uppercase tracking-wider text-gray-400">Total Orders</span>
-                                <div className="text-3xl font-extrabold text-emerald-600 mt-2">
-                                    {summary.total_orders || 0}
-                                </div>
-                            </div>
-                            <div className="mt-4 pt-3 border-t border-gray-100 text-xs text-gray-500 font-medium flex justify-between">
-                                <span>Saved in Database</span>
-                                <span className="text-emerald-600 font-bold">100% Persisted</span>
-                            </div>
-                        </div>
-
-                        <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
-                            <div>
-                                <span className="text-xs font-bold uppercase tracking-wider text-gray-400">Avg Order Value</span>
-                                <div className="text-3xl font-extrabold text-indigo-600 mt-2">
-                                    ₹{Number(summary.avg_order_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </div>
-                            </div>
-                            <div className="mt-4 pt-3 border-t border-gray-100 text-xs text-gray-500 font-medium">
-                                Per transaction average
-                            </div>
-                        </div>
-
-                        <div className="bg-emerald-600 text-white p-6 rounded-2xl shadow-sm flex flex-col justify-between">
-                            <div>
-                                <span className="text-xs font-bold uppercase tracking-wider text-emerald-200">Today's Revenue</span>
-                                <div className="text-3xl font-extrabold mt-2">
-                                    ₹{Number(summary.today_revenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </div>
-                            </div>
-                            <div className="mt-4 pt-3 border-t border-emerald-500 text-xs text-emerald-100 font-medium flex justify-between">
-                                <span>Today's Orders: {summary.today_orders || 0}</span>
-                                <span className="bg-emerald-700 px-2 py-0.5 rounded font-bold">Live</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Active Table Reservations Section */}
-                    <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden p-6">
-                        <h3 className="font-bold text-gray-900 text-lg mb-4">Active Table Reservations</h3>
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left text-sm text-gray-600">
-                                <thead className="bg-gray-100 text-gray-700 uppercase text-xs font-bold tracking-wider">
-                                    <tr>
-                                        <th className="px-6 py-3.5">Customer Name</th>
-                                        <th className="px-6 py-3.5">Phone</th>
-                                        <th className="px-6 py-3.5">Table ID</th>
-                                        <th className="px-6 py-3.5">Date & Time</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-gray-100">
-                                    {reservations.filter(r => r.status === 'Confirmed' || r.status === 'Pending').length === 0 ? (
-                                        <tr>
-                                            <td colSpan="4" className="text-center py-6 text-gray-400 font-medium">No active reservations found.</td>
-                                        </tr>
-                                    ) : (
-                                        reservations.filter(r => r.status === 'Confirmed' || r.status === 'Pending').map(res => (
-                                            <tr key={res.id} className="hover:bg-gray-50">
-                                                <td className="px-6 py-4 font-bold text-gray-900">{res.customer_name}</td>
-                                                <td className="px-6 py-4 font-semibold text-gray-700">{res.phone}</td>
-                                                <td className="px-6 py-4">
-                                                    <span className="px-2.5 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-full text-xs font-bold">
-                                                        {res.table_id?.toString().trim().toLowerCase().startsWith('table') ? res.table_id : `Table ${res.table_id}`}
-                                                    </span>
-                                                </td>
-                                                <td className="px-6 py-4 font-medium text-gray-500">{res.booking_date} ({formatReservationSlot(res.start_time, res.end_time)}) • {res.guests || 2} Guests</td>
-                                            </tr>
-                                        ))
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-
-                    {/* Middle Charts & Ranking Grid */}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
-                            <div className="px-6 py-5 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
-                                <h3 className="font-bold text-gray-900 text-base">Top Selling Dishes</h3>
-                                <span className="text-xs text-gray-400 font-medium">Ranked by Quantity</span>
-                            </div>
-                            <div className="p-6 flex-1 divide-y divide-gray-100">
-                                {topItems.length === 0 ? (
-                                    <p className="text-sm text-gray-400 text-center py-6">No sales data available yet.</p>
-                                ) : (
-                                    topItems.map((item, idx) => (
-                                        <div key={idx} className="py-3 flex items-center justify-between first:pt-0 last:pb-0">
-                                            <div className="flex items-center gap-3">
-                                                <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-extrabold ${idx === 0 ? 'bg-amber-100 text-amber-800' : idx === 1 ? 'bg-gray-100 text-gray-700' : 'bg-orange-50 text-orange-700'}`}>
-                                                    #{idx + 1}
-                                                </span>
-                                                <div>
-                                                    <h4 className="font-bold text-gray-800 text-sm">{item.name}</h4>
-                                                    <span className="text-xs text-gray-400 font-medium">{item.category}</span>
-                                                </div>
-                                            </div>
-                                            <div className="text-right">
-                                                <span className="block font-extrabold text-gray-900 text-sm">{item.total_qty} sold</span>
-                                                <span className="text-xs text-emerald-600 font-semibold">₹{Number(item.total_sales || 0).toLocaleString('en-IN')}</span>
-                                            </div>
-                                        </div>
-                                    ))
-                                )}
-                            </div>
-                        </div>
-
-                        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
-                            <div className="px-6 py-5 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
-                                <h3 className="font-bold text-gray-900 text-base">Sales by Category</h3>
-                                <span className="text-xs text-gray-400 font-medium">Revenue Breakdown</span>
-                            </div>
-                            <div className="p-6 flex-1 space-y-4">
-                                {categories.length === 0 ? (
-                                    <p className="text-sm text-gray-400 text-center py-6">No category data available yet.</p>
-                                ) : (
-                                    categories.map((cat, idx) => {
-                                        const percent = Math.round((cat.total_sales / maxCategorySales) * 100);
-                                        return (
-                                            <div key={idx} className="space-y-1.5">
-                                                <div className="flex justify-between text-sm">
-                                                    <span className="font-bold text-gray-800">{cat.category}</span>
-                                                    <span className="font-semibold text-gray-600">₹{Number(cat.total_sales || 0).toLocaleString('en-IN')} ({cat.total_qty} qty)</span>
-                                                </div>
-                                                <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden">
-                                                    <div
-                                                        className="bg-emerald-500 h-full rounded-full transition-all duration-500"
-                                                        style={{ width: `${percent}%` }}
-                                                    ></div>
-                                                </div>
-                                            </div>
-                                        );
-                                    })
-                                )}
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Transaction History Section */}
-                    <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-                        <div className="px-6 py-5 border-b border-gray-100 bg-gray-50 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                            <div>
-                                <h3 className="font-bold text-gray-900 text-lg">Transaction Audit Log</h3>
-                                <p className="text-xs text-gray-500">Full normalized records from tickets</p>
-                            </div>
-
-                            <div className="flex items-center gap-3">
-                                <select
-                                    value={filterType}
-                                    onChange={(e) => setFilterType(e.target.value)}
-                                    className="px-3 py-1.5 bg-white border border-gray-200 rounded-lg text-sm font-semibold text-gray-700 focus:outline-none"
-                                >
-                                    <option value="All">All Order Types</option>
-                                    <option value="Dine-In">Dine-In</option>
-                                    <option value="Takeaway">Takeaway</option>
-                                </select>
-
-                                <input
-                                    type="text"
-                                    placeholder="Search by Ticket # or item..."
-                                    value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
-                                    className="px-3 py-1.5 bg-white border border-gray-200 rounded-lg text-sm text-gray-800 focus:outline-none w-60 font-medium"
-                                />
-                            </div>
-                        </div>
-
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left text-sm text-gray-600">
-                                <thead className="bg-gray-100 text-gray-700 uppercase text-xs font-bold tracking-wider">
-                                    <tr>
-                                        <th className="px-6 py-3.5">Ticket #</th>
-                                        <th className="px-6 py-3.5">Order Type</th>
-                                        <th className="px-6 py-3.5">Table</th>
-                                        <th className="px-6 py-3.5">Items Summary</th>
-                                        <th className="px-6 py-3.5">Payment</th>
-                                        <th className="px-6 py-3.5">Grand Total</th>
-                                        <th className="px-6 py-3.5">Timestamp</th>
-                                        <th className="px-6 py-3.5 text-right">Action</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-gray-100">
-                                    {filteredTickets.length === 0 ? (
-                                        <tr>
-                                            <td colSpan="8" className="text-center py-8 text-gray-400 font-medium">
-                                                No tickets found matching criteria.
-                                            </td>
-                                        </tr>
-                                    ) : (
-                                        filteredTickets.map((t) => (
-                                            <tr key={t.ticket_id} className="hover:bg-gray-50/80 transition-colors">
-                                                <td className="px-6 py-4 font-bold text-gray-900" title={`ID: ${t.ticket_id}`}>{formatDisplayTicketNumber(t.ticket_id)}</td>
-                                                <td className="px-6 py-4">
-                                                    <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${t.order_type === 'Dine-In' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
-                                                        {t.order_type}
-                                                    </span>
-                                                </td>
-                                                <td className="px-6 py-4 font-semibold text-gray-700">{t.table_number || '-'}</td>
-                                                <td className="px-6 py-4 max-w-xs truncate font-medium text-gray-700">
-                                                    {t.item_summary || 'No item details'}
-                                                </td>
-                                                <td className="px-6 py-4 font-semibold text-gray-700">{t.payment_method || 'Cash'}</td>
-                                                <td className="px-6 py-4 font-extrabold text-emerald-600">
-                                                    ₹{Number(t.grand_total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                                </td>
-                                                <td className="px-6 py-4 text-xs font-medium text-gray-500">{formatIST(t.created_at)}</td>
-                                                <td className="px-6 py-4 text-right">
-                                                    <button
-                                                        onClick={() => setSelectedTicket(t)}
-                                                        className="px-3 py-1 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded font-semibold text-xs transition-colors cursor-pointer"
-                                                    >
-                                                        Details
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        ))
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                    </>
+                        </>
                     )}
                 </main>
             )}
 
-            {/* Ticket Details Modal */}
+            {/* Read-Only Ticket Details Modal */}
             {selectedTicket && (
                 <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
                     <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-gray-200">
@@ -1037,6 +1095,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                 <p className="text-xs text-gray-400">{formatIST(selectedTicket.created_at)}</p>
                             </div>
                             <button
+                                type="button"
                                 onClick={() => setSelectedTicket(null)}
                                 className="text-gray-400 hover:text-gray-600 font-bold text-lg px-2 cursor-pointer"
                             >
@@ -1046,12 +1105,12 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
 
                         <div className="space-y-3 text-sm">
                             <div className="flex justify-between py-1 border-b border-gray-50">
-                                <span className="text-gray-500 font-medium">Order Type</span>
-                                <span className="font-bold text-gray-800">{selectedTicket.order_type}</span>
+                                <span className="text-gray-500 font-medium">Channel</span>
+                                <span className="font-bold text-gray-800">{classifyChannel(selectedTicket.order_type, selectedTicket.table_number)}</span>
                             </div>
                             {selectedTicket.table_number && (
                                 <div className="flex justify-between py-1 border-b border-gray-50">
-                                    <span className="text-gray-500 font-medium">Table</span>
+                                    <span className="text-gray-500 font-medium">Table / Customer</span>
                                     <span className="font-bold text-gray-800">{selectedTicket.table_number}</span>
                                 </div>
                             )}
@@ -1067,19 +1126,20 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                             </div>
                             <div className="flex justify-between py-1">
                                 <span className="text-gray-500 font-medium">Subtotal</span>
-                                <span className="font-semibold text-gray-800">₹{Number(selectedTicket.subtotal || 0).toFixed(2)}</span>
+                                <span className="font-semibold text-gray-800">{formatMoney(selectedTicket.subtotal)}</span>
                             </div>
                             <div className="flex justify-between py-1">
                                 <span className="text-gray-500 font-medium">Tax (CGST + SGST)</span>
-                                <span className="font-semibold text-gray-800">₹{Number(selectedTicket.tax || 0).toFixed(2)}</span>
+                                <span className="font-semibold text-gray-800">{formatMoney(selectedTicket.tax)}</span>
                             </div>
                             <div className="flex justify-between py-2 border-t border-gray-200 text-base font-extrabold text-gray-900">
                                 <span>Grand Total</span>
-                                <span className="text-emerald-600">₹{Number(selectedTicket.grand_total || 0).toFixed(2)}</span>
+                                <span className="text-emerald-600">{formatMoney(selectedTicket.grand_total)}</span>
                             </div>
                         </div>
 
                         <button
+                            type="button"
                             onClick={() => setSelectedTicket(null)}
                             className="mt-6 w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-sm transition-colors cursor-pointer"
                         >

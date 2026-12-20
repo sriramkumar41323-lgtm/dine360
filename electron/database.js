@@ -383,137 +383,168 @@ export function saveTicket(orderData, callback) {
     });
 }
 
+function getIstDateString(daysAgo = 0) {
+    const targetMs = Date.now() - (daysAgo * 86400000);
+    return new Date(targetMs).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+function classifyOrderChannel(orderType, tableNumber) {
+    const typeLower = String(orderType || '').toLowerCase();
+    const tableStr = String(tableNumber || '').trim();
+    if (typeLower === 'dine-in') return 'dine-in';
+    if (typeLower === 'website' || /^takeaway\s*-\s*/i.test(tableStr) || /^web-/i.test(tableStr)) {
+        return 'website';
+    }
+    return 'takeaway';
+}
+
+function computeTicketBreakdown(tickets = [], startDate = null, endDate = null) {
+    const paymentBreakup = { cash: 0, upi: 0, card: 0, other: 0 };
+    const taxGroups = {};
+    const summary = {
+        startDate,
+        endDate,
+        total_orders: 0,
+        total_revenue: 0,
+        avg_order_value: 0,
+        subtotal: 0,
+        discount: 0,
+        tax: 0,
+        service_charge: 0,
+        round_off: 0,
+        dine_in_orders: 0,
+        dine_in_revenue: 0,
+        takeaway_orders: 0,
+        takeaway_revenue: 0,
+        website_orders: 0,
+        website_revenue: 0
+    };
+
+    (tickets || []).forEach(t => {
+        const grand = Number(t.grand_total || 0);
+        const sub = Number(t.subtotal || 0);
+        const disc = Number(t.discount || 0);
+        const taxAmt = Number(t.tax || 0);
+        const svc = Number(t.service_charge || 0);
+        const rOff = Number(t.round_off || 0);
+
+        summary.total_orders += 1;
+        summary.total_revenue += grand;
+        summary.subtotal += sub;
+        summary.discount += disc;
+        summary.tax += taxAmt;
+        summary.service_charge += svc;
+        summary.round_off += rOff;
+
+        const channel = classifyOrderChannel(t.order_type, t.table_number);
+        if (channel === 'dine-in') {
+            summary.dine_in_orders += 1;
+            summary.dine_in_revenue += grand;
+        } else if (channel === 'website') {
+            summary.website_orders += 1;
+            summary.website_revenue += grand;
+        } else {
+            summary.takeaway_orders += 1;
+            summary.takeaway_revenue += grand;
+        }
+
+        const slabKey = `${Number(t.cgst_rate || 0)}% + ${Number(t.sgst_rate || 0)}%`;
+        if (!taxGroups[slabKey]) {
+            taxGroups[slabKey] = { slab: slabKey, cgstRate: Number(t.cgst_rate || 0), sgstRate: Number(t.sgst_rate || 0), bills: 0, taxable: 0, tax: 0, total: 0 };
+        }
+        taxGroups[slabKey].bills += 1;
+        taxGroups[slabKey].taxable += Math.max(0, sub - disc);
+        taxGroups[slabKey].tax += taxAmt;
+        taxGroups[slabKey].total += grand;
+
+        const pm = String(t.payment_method || 'Cash');
+        const cashMatch = pm.match(/Cash:\s*₹?([\d.]+)/i);
+        const upiMatch = pm.match(/UPI:\s*₹?([\d.]+)/i);
+        const cardMatch = pm.match(/Card:\s*₹?([\d.]+)/i);
+        const otherMatch = pm.match(/Other:\s*₹?([\d.]+)/i);
+
+        if (cashMatch || upiMatch || cardMatch || otherMatch) {
+            if (cashMatch) paymentBreakup.cash += Number(cashMatch[1] || 0);
+            if (upiMatch) paymentBreakup.upi += Number(upiMatch[1] || 0);
+            if (cardMatch) paymentBreakup.card += Number(cardMatch[1] || 0);
+            if (otherMatch) paymentBreakup.other += Number(otherMatch[1] || 0);
+        } else if (/upi/i.test(pm)) {
+            paymentBreakup.upi += grand;
+        } else if (/card/i.test(pm)) {
+            paymentBreakup.card += grand;
+        } else if (/cash/i.test(pm)) {
+            paymentBreakup.cash += grand;
+        } else {
+            paymentBreakup.other += grand;
+        }
+    });
+
+    summary.avg_order_value = summary.total_orders > 0 ? summary.total_revenue / summary.total_orders : 0;
+
+    return {
+        summary,
+        paymentBreakup,
+        taxBreakdown: Object.values(taxGroups)
+    };
+}
+
+const PAID_TICKETS_RANGE_SQL = `
+    SELECT 
+        t.ticket_id,
+        t.order_type,
+        t.table_number,
+        t.captain,
+        t.subtotal,
+        t.tax,
+        COALESCE(t.cgst_rate, 2.5) AS cgst_rate,
+        COALESCE(t.sgst_rate, 2.5) AS sgst_rate,
+        COALESCE(t.round_off, 0) AS round_off,
+        COALESCE(t.discount, 0) AS discount,
+        COALESCE(t.service_charge, 0) AS service_charge,
+        t.grand_total,
+        t.payment_method,
+        t.created_at,
+        GROUP_CONCAT(COALESCE(NULLIF(ti.item_name, ''), i.name, 'Item') || ' (x' || ti.quantity || ')', ', ') AS item_summary
+    FROM tickets t
+    LEFT JOIN ticket_items ti ON t.ticket_id = ti.ticket_id
+    LEFT JOIN inventory i ON ti.item_id = i.item_id
+    WHERE t.status = 'paid'
+      AND date(t.created_at, 'localtime') BETWEEN ? AND ?
+    GROUP BY t.ticket_id
+    ORDER BY t.ticket_id DESC
+`;
+
+const ITEM_SALES_RANGE_SQL = `
+    SELECT 
+        COALESCE(NULLIF(ti.item_name, ''), i.name, 'Item') AS name,
+        COALESCE(NULLIF(ti.category, ''), i.category, 'General') AS category,
+        SUM(ti.quantity) AS total_qty,
+        SUM(ti.quantity * ti.price_at_time) AS total_sales
+    FROM ticket_items ti
+    JOIN tickets t ON ti.ticket_id = t.ticket_id
+    LEFT JOIN inventory i ON ti.item_id = i.item_id
+    WHERE t.status = 'paid'
+      AND date(t.created_at, 'localtime') BETWEEN ? AND ?
+    GROUP BY COALESCE(NULLIF(ti.item_name, ''), i.name, CAST(ti.item_id AS TEXT))
+    ORDER BY total_qty DESC, total_sales DESC
+`;
+
 export function getSalesReport({ startDate, endDate } = {}, callback) {
-    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const today = getIstDateString(0);
     const sDate = startDate || today;
     const eDate = endDate || sDate;
 
-    const ticketsSql = `
-        SELECT 
-            t.ticket_id,
-            t.order_type,
-            t.table_number,
-            t.captain,
-            t.subtotal,
-            t.tax,
-            COALESCE(t.cgst_rate, 2.5) AS cgst_rate,
-            COALESCE(t.sgst_rate, 2.5) AS sgst_rate,
-            COALESCE(t.round_off, 0) AS round_off,
-            COALESCE(t.discount, 0) AS discount,
-            COALESCE(t.service_charge, 0) AS service_charge,
-            t.grand_total,
-            t.payment_method,
-            t.created_at,
-            GROUP_CONCAT(COALESCE(NULLIF(ti.item_name, ''), i.name, 'Item') || ' (x' || ti.quantity || ')', ', ') AS item_summary
-        FROM tickets t
-        LEFT JOIN ticket_items ti ON t.ticket_id = ti.ticket_id
-        LEFT JOIN inventory i ON ti.item_id = i.item_id
-        WHERE t.status = 'paid'
-          AND date(t.created_at, 'localtime') BETWEEN ? AND ?
-        GROUP BY t.ticket_id
-        ORDER BY t.ticket_id DESC
-    `;
-
-    const itemsSql = `
-        SELECT 
-            COALESCE(NULLIF(ti.item_name, ''), i.name, 'Item') AS name,
-            COALESCE(NULLIF(ti.category, ''), i.category, 'General') AS category,
-            SUM(ti.quantity) AS total_qty,
-            SUM(ti.quantity * ti.price_at_time) AS total_sales
-        FROM ticket_items ti
-        JOIN tickets t ON ti.ticket_id = t.ticket_id
-        LEFT JOIN inventory i ON ti.item_id = i.item_id
-        WHERE t.status = 'paid'
-          AND date(t.created_at, 'localtime') BETWEEN ? AND ?
-        GROUP BY COALESCE(NULLIF(ti.item_name, ''), i.name, CAST(ti.item_id AS TEXT))
-        ORDER BY total_qty DESC
-    `;
-
-    db.all(ticketsSql, [sDate, eDate], (err, tickets) => {
+    db.all(PAID_TICKETS_RANGE_SQL, [sDate, eDate], (err, tickets) => {
         if (err) return callback(err);
 
-        db.all(itemsSql, [sDate, eDate], (err2, itemSales) => {
+        db.all(ITEM_SALES_RANGE_SQL, [sDate, eDate], (err2, itemSales) => {
             if (err2) return callback(err2);
 
-            const paymentBreakup = { cash: 0, upi: 0, card: 0, other: 0 };
-            const taxGroups = {};
-            const summary = {
-                startDate: sDate,
-                endDate: eDate,
-                total_orders: 0,
-                total_revenue: 0,
-                subtotal: 0,
-                discount: 0,
-                tax: 0,
-                service_charge: 0,
-                round_off: 0,
-                dine_in_orders: 0,
-                dine_in_revenue: 0,
-                takeaway_orders: 0,
-                takeaway_revenue: 0
-            };
-
-            (tickets || []).forEach(t => {
-                const grand = Number(t.grand_total || 0);
-                const sub = Number(t.subtotal || 0);
-                const disc = Number(t.discount || 0);
-                const taxAmt = Number(t.tax || 0);
-                const svc = Number(t.service_charge || 0);
-                const rOff = Number(t.round_off || 0);
-
-                summary.total_orders += 1;
-                summary.total_revenue += grand;
-                summary.subtotal += sub;
-                summary.discount += disc;
-                summary.tax += taxAmt;
-                summary.service_charge += svc;
-                summary.round_off += rOff;
-
-                if (String(t.order_type || '').toLowerCase() === 'dine-in') {
-                    summary.dine_in_orders += 1;
-                    summary.dine_in_revenue += grand;
-                } else {
-                    summary.takeaway_orders += 1;
-                    summary.takeaway_revenue += grand;
-                }
-
-                // Tax slab grouping
-                const slabKey = `${Number(t.cgst_rate || 0)}% + ${Number(t.sgst_rate || 0)}%`;
-                if (!taxGroups[slabKey]) {
-                    taxGroups[slabKey] = { slab: slabKey, cgstRate: Number(t.cgst_rate || 0), sgstRate: Number(t.sgst_rate || 0), bills: 0, taxable: 0, tax: 0, total: 0 };
-                }
-                taxGroups[slabKey].bills += 1;
-                taxGroups[slabKey].taxable += Math.max(0, sub - disc);
-                taxGroups[slabKey].tax += taxAmt;
-                taxGroups[slabKey].total += grand;
-
-                // Payment breakup parser (supports Cash, UPI, Card, Split strings)
-                const pm = String(t.payment_method || 'Cash');
-                const cashMatch = pm.match(/Cash:\s*₹?([\d.]+)/i);
-                const upiMatch = pm.match(/UPI:\s*₹?([\d.]+)/i);
-                const cardMatch = pm.match(/Card:\s*₹?([\d.]+)/i);
-                const otherMatch = pm.match(/Other:\s*₹?([\d.]+)/i);
-
-                if (cashMatch || upiMatch || cardMatch || otherMatch) {
-                    if (cashMatch) paymentBreakup.cash += Number(cashMatch[1] || 0);
-                    if (upiMatch) paymentBreakup.upi += Number(upiMatch[1] || 0);
-                    if (cardMatch) paymentBreakup.card += Number(cardMatch[1] || 0);
-                    if (otherMatch) paymentBreakup.other += Number(otherMatch[1] || 0);
-                } else if (/upi/i.test(pm)) {
-                    paymentBreakup.upi += grand;
-                } else if (/card/i.test(pm)) {
-                    paymentBreakup.card += grand;
-                } else if (/cash/i.test(pm)) {
-                    paymentBreakup.cash += grand;
-                } else {
-                    paymentBreakup.other += grand;
-                }
-            });
-
+            const { summary, paymentBreakup, taxBreakdown } = computeTicketBreakdown(tickets || [], sDate, eDate);
             callback(null, {
                 summary,
                 paymentBreakup,
-                taxBreakdown: Object.values(taxGroups),
+                taxBreakdown,
                 itemSales: itemSales || [],
                 tickets: tickets || []
             });
@@ -533,86 +564,80 @@ export function getSubscriptionPayments(callback) {
 }
 
 export function getDashboardMetrics(callback) {
+    const todayDate = getIstDateString(0);
+    const yesterdayDate = getIstDateString(1);
+
     db.serialize(() => {
-        const summarySql = `
-            SELECT 
-                COALESCE(SUM(grand_total), 0) AS total_revenue,
-                COUNT(ticket_id) AS total_orders,
-                COALESCE(AVG(grand_total), 0) AS avg_order_value,
-                COALESCE(SUM(CASE WHEN order_type = 'Dine-In' THEN grand_total ELSE 0 END), 0) AS dine_in_revenue,
-                COALESCE(SUM(CASE WHEN order_type != 'Dine-In' THEN grand_total ELSE 0 END), 0) AS takeaway_revenue,
-                COALESCE(SUM(CASE WHEN date(created_at) = date('now', 'localtime') THEN grand_total ELSE 0 END), 0) AS today_revenue,
-                COALESCE(SUM(CASE WHEN date(created_at) = date('now', 'localtime') THEN 1 ELSE 0 END), 0) AS today_orders
-            FROM tickets
-            WHERE status = 'paid'
-        `;
-
-        const topItemsSql = `
-            SELECT 
-                COALESCE(NULLIF(ti.item_name, ''), i.name, 'Item') AS name,
-                COALESCE(NULLIF(ti.category, ''), i.category, 'General') AS category,
-                SUM(ti.quantity) AS total_qty,
-                SUM(ti.quantity * ti.price_at_time) AS total_sales
-            FROM ticket_items ti
-            JOIN tickets t ON ti.ticket_id = t.ticket_id
-            LEFT JOIN inventory i ON ti.item_id = i.item_id
-            WHERE t.status = 'paid'
-            GROUP BY COALESCE(NULLIF(ti.item_name, ''), i.name, CAST(ti.item_id AS TEXT))
-            ORDER BY total_qty DESC
-            LIMIT 8
-        `;
-
-        const categorySql = `
-            SELECT 
-                COALESCE(NULLIF(ti.category, ''), i.category, 'General') AS category,
-                SUM(ti.quantity) AS total_qty,
-                SUM(ti.quantity * ti.price_at_time) AS total_sales
-            FROM ticket_items ti
-            JOIN tickets t ON ti.ticket_id = t.ticket_id
-            LEFT JOIN inventory i ON ti.item_id = i.item_id
-            WHERE t.status = 'paid'
-            GROUP BY COALESCE(NULLIF(ti.category, ''), i.category, 'General')
-            ORDER BY total_sales DESC
-        `;
-
-        const recentTicketsSql = `
-            SELECT 
-                t.ticket_id,
-                t.order_type,
-                t.table_number,
-                t.captain,
-                t.subtotal,
-                t.tax,
-                t.grand_total,
-                t.payment_method,
-                t.created_at,
-                GROUP_CONCAT(COALESCE(NULLIF(ti.item_name, ''), i.name, 'Item') || ' (x' || ti.quantity || ')', ', ') AS item_summary
-            FROM tickets t
-            LEFT JOIN ticket_items ti ON t.ticket_id = ti.ticket_id
-            LEFT JOIN inventory i ON ti.item_id = i.item_id
-            WHERE t.status = 'paid'
-            GROUP BY t.ticket_id
-            ORDER BY t.ticket_id DESC
-            LIMIT 50
-        `;
-
-        db.get(summarySql, [], (err, summary) => {
+        db.all(PAID_TICKETS_RANGE_SQL, [todayDate, todayDate], (err, todayTickets) => {
             if (err) return callback(err);
 
-            db.all(topItemsSql, [], (err2, topItems) => {
+            db.all(PAID_TICKETS_RANGE_SQL, [yesterdayDate, yesterdayDate], (err2, yesterdayTickets) => {
                 if (err2) return callback(err2);
 
-                db.all(categorySql, [], (err3, categories) => {
+                db.all(`${ITEM_SALES_RANGE_SQL} LIMIT 5`, [todayDate, todayDate], (err3, topItems) => {
                     if (err3) return callback(err3);
 
-                    db.all(recentTicketsSql, [], (err4, recentTickets) => {
+                    const categorySql = `
+                        SELECT 
+                            COALESCE(NULLIF(ti.category, ''), i.category, 'General') AS category,
+                            SUM(ti.quantity) AS total_qty,
+                            SUM(ti.quantity * ti.price_at_time) AS total_sales
+                        FROM ticket_items ti
+                        JOIN tickets t ON ti.ticket_id = t.ticket_id
+                        LEFT JOIN inventory i ON ti.item_id = i.item_id
+                        WHERE t.status = 'paid'
+                          AND date(t.created_at, 'localtime') = ?
+                        GROUP BY COALESCE(NULLIF(ti.category, ''), i.category, 'General')
+                        ORDER BY total_sales DESC
+                    `;
+
+                    db.all(categorySql, [todayDate], (err4, categories) => {
                         if (err4) return callback(err4);
 
-                        callback(null, {
-                            summary: summary || {},
-                            topItems: topItems || [],
-                            categories: categories || [],
-                            recentTickets: recentTickets || []
+                        const openTicketsSql = `
+                            SELECT 
+                                t.ticket_id,
+                                t.order_type,
+                                t.table_number,
+                                t.grand_total,
+                                t.created_at,
+                                GROUP_CONCAT(COALESCE(NULLIF(ti.item_name, ''), i.name, 'Item') || ' (x' || ti.quantity || ')', ', ') AS item_summary
+                            FROM tickets t
+                            LEFT JOIN ticket_items ti ON t.ticket_id = ti.ticket_id
+                            LEFT JOIN inventory i ON ti.item_id = i.item_id
+                            WHERE t.status = 'open'
+                            GROUP BY t.ticket_id
+                            ORDER BY t.ticket_id DESC
+                        `;
+
+                        db.all(openTicketsSql, [], (err5, openTickets) => {
+                            if (err5) return callback(err5);
+
+                            db.get(`SELECT value FROM app_settings WHERE key = 'last_backup_time'`, [], (err6, backupRow) => {
+                                if (err6) return callback(err6);
+
+                                const todayData = computeTicketBreakdown(todayTickets || [], todayDate, todayDate);
+                                const yesterdayData = computeTicketBreakdown(yesterdayTickets || [], yesterdayDate, yesterdayDate);
+
+                                callback(null, {
+                                    summary: {
+                                        ...todayData.summary,
+                                        today_revenue: todayData.summary.total_revenue,
+                                        today_orders: todayData.summary.total_orders,
+                                        yesterday_revenue: yesterdayData.summary.total_revenue,
+                                        yesterday_orders: yesterdayData.summary.total_orders,
+                                        today_date: todayDate,
+                                        yesterday_date: yesterdayDate
+                                    },
+                                    paymentBreakup: todayData.paymentBreakup,
+                                    yesterdaySummary: yesterdayData.summary,
+                                    topItems: topItems || [],
+                                    categories: categories || [],
+                                    pendingLocalTickets: openTickets || [],
+                                    recentTickets: todayTickets || [],
+                                    lastBackupTime: backupRow?.value || null
+                                });
+                            });
                         });
                     });
                 });
