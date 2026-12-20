@@ -5,9 +5,16 @@ import TableGrid from './components/TableGrid';
 import SplitPaymentModal from './components/SplitPaymentModal';
 import StaffAuditModal from './components/StaffAuditModal';
 import TaxSettingsModal from './components/TaxSettingsModal';
+import ThreeDotSettingsModal from './components/ThreeDotSettingsModal';
 import { supabase } from './supabaseClient';
 import { getNextDailyTicket, formatDisplayTicketNumber } from './utils/ticketSequence';
 import { getTaxSettingsSync, loadTaxSettings, calculateBillTotals } from './utils/taxSettings';
+import {
+    getProfileSettingsSync,
+    loadProfileSettings,
+    getPrinterSettingsSync,
+    loadPrinterSettings
+} from './utils/restaurantSettings';
 import { logAuditEvent } from './utils/authService';
 
 const DEFAULT_CATEGORIES = ["All", "Starters", "Main Course", "Biryanis", "Breads", "Beverages", "Desserts"];
@@ -22,13 +29,18 @@ export default function POS({
     restaurantId: propRestaurantId,
     restaurantName: propRestaurantName,
     restaurantAddress: propRestaurantAddress,
-    restaurantPhone: propRestaurantPhone
+    restaurantPhone: propRestaurantPhone,
+    licenseInfo = null,
+    onLicenseRefresh
 }) {
     const effectiveRestaurantId = propRestaurantId || localStorage.getItem('dine360_restaurant_id') || '';
-    const effectiveRestaurantName = propRestaurantName || localStorage.getItem('dine360_restaurant_name') || 'Dine360 POS';
-    const effectiveRestaurantAddress = propRestaurantAddress || [localStorage.getItem('dine360_branch'), localStorage.getItem('dine360_location')].filter(Boolean).join(', ') || '';
-    const effectiveRestaurantPhone = propRestaurantPhone || localStorage.getItem('dine360_phone') || '';
     const isManager = currentUser?.role === 'manager';
+
+    const [profileSettings, setProfileSettings] = useState(() => getProfileSettingsSync(effectiveRestaurantId));
+    const [printerSettings, setPrinterSettings] = useState(() => getPrinterSettingsSync(effectiveRestaurantId));
+    const effectiveRestaurantName = profileSettings?.restaurantName || propRestaurantName || localStorage.getItem('dine360_restaurant_name') || 'Dine360 POS';
+    const effectiveRestaurantAddress = [profileSettings?.branch, profileSettings?.address].filter(Boolean).join(', ') || propRestaurantAddress || [localStorage.getItem('dine360_branch'), localStorage.getItem('dine360_location')].filter(Boolean).join(', ') || '';
+    const effectiveRestaurantPhone = profileSettings?.phone || propRestaurantPhone || localStorage.getItem('dine360_phone') || '';
 
     const draftStorageKey = effectiveRestaurantId ? `dine360_pos_draft_${effectiveRestaurantId}` : 'dine360_pos_draft_default';
     const initialDraft = (() => {
@@ -47,11 +59,15 @@ export default function POS({
     const [searchQuery, setSearchQuery] = useState("");
     const searchInputRef = useRef(null);
 
-    // Sidebar drawer state & modals
+    // Sidebar drawer state & centralized settings modals
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+    const [showThreeDotModal, setShowThreeDotModal] = useState(false);
+    const [threeDotInitialTab, setThreeDotInitialTab] = useState('profile');
     const [showStaffAuditModal, setShowStaffAuditModal] = useState(false);
     const [showTaxModal, setShowTaxModal] = useState(false);
     const [taxSettings, setTaxSettings] = useState(() => getTaxSettingsSync(effectiveRestaurantId));
+    const [lastSyncTime, setLastSyncTime] = useState(null);
+    const [lastErrorMsg, setLastErrorMsg] = useState('');
 
     // Tables dynamically loaded from Supabase for effectiveRestaurantId
     const [tables, setTables] = useState([]);
@@ -68,6 +84,12 @@ export default function POS({
     useEffect(() => {
         loadTaxSettings(effectiveRestaurantId).then(loaded => {
             if (loaded) setTaxSettings(loaded);
+        });
+        loadProfileSettings(effectiveRestaurantId).then(loaded => {
+            if (loaded) setProfileSettings(loaded);
+        });
+        loadPrinterSettings(effectiveRestaurantId).then(loaded => {
+            if (loaded) setPrinterSettings(loaded);
         });
     }, [effectiveRestaurantId]);
 
@@ -220,15 +242,19 @@ export default function POS({
 
     const handlePrintReceipt = async () => {
         setPrintStatus('Sending to Printer...');
+        const targetPrinter = printerSettings?.billPrinter || selectedPrinter || undefined;
+        const copies = Math.max(1, Math.min(5, Number(printerSettings?.copies || 1)));
         try {
             let result = null;
-            if (ipcRenderer && ipcRenderer.invoke) {
-                result = await ipcRenderer.invoke('print-receipt', selectedPrinter || undefined);
-            } else if (window.electronAPI && window.electronAPI.printReceipt) {
-                result = await window.electronAPI.printReceipt(selectedPrinter || undefined);
-            } else {
-                window.print();
-                result = { success: true, silent: false };
+            for (let c = 0; c < copies; c++) {
+                if (ipcRenderer && ipcRenderer.invoke) {
+                    result = await ipcRenderer.invoke('print-receipt', targetPrinter);
+                } else if (window.electronAPI && window.electronAPI.printReceipt) {
+                    result = await window.electronAPI.printReceipt(targetPrinter);
+                } else {
+                    window.print();
+                    result = { success: true, silent: false };
+                }
             }
 
             if (result && result.success) {
@@ -236,10 +262,12 @@ export default function POS({
                 setPrintStatus(msg);
                 setTimeout(() => setPrintStatus(null), 3500);
             } else {
+                setLastErrorMsg(result?.error || 'Print failed');
                 setPrintStatus(`Print Failed: ${result?.error || 'No thermal printer connected'}`);
             }
         } catch (err) {
             console.error('Printing error:', err);
+            setLastErrorMsg(err.message || 'Print error');
             setPrintStatus(`Print Error: ${err.message || 'Printer unreachable'}`);
         }
     };
@@ -457,6 +485,7 @@ export default function POS({
 
             isFirstSyncRef.current = false;
             setDeliveryPreOrders(newDeliveryPreOrders);
+            setLastSyncTime(new Date().toISOString());
 
             // 4. Update formatted tables state (preserve Blue bill_printed across 4s polling!)
             const formattedTables = activeTables.map((t, index) => {
@@ -836,13 +865,16 @@ export default function POS({
                 table_number: customerLabel,
                 cartItems: updatedItems,
                 items: updatedItems,
+                kitchenPrinter: printerSettings?.kotPrinter || selectedPrinter || undefined,
+                barPrinter: printerSettings?.kotPrinter || selectedPrinter || undefined,
                 captain: captain || 'Pickup Counter',
                 kotNumber: 1
             };
+            const targetKotPrinter = printerSettings?.kotPrinter || selectedPrinter || undefined;
             if (ipcRenderer && ipcRenderer.invoke) {
-                await ipcRenderer.invoke('print-kot', kotPayload, selectedPrinter || undefined);
+                await ipcRenderer.invoke('print-kot', kotPayload, targetKotPrinter);
             } else if (window.electronAPI?.printKot) {
-                await window.electronAPI.printKot(kotPayload, selectedPrinter || undefined);
+                await window.electronAPI.printKot(kotPayload, targetKotPrinter);
             }
         } catch (err) {
             console.warn('Pre-order KOT print warning:', err);
@@ -1001,6 +1033,12 @@ export default function POS({
             restaurantName: effectiveRestaurantName,
             restaurantAddress: effectiveRestaurantAddress || undefined,
             restaurantPhone: effectiveRestaurantPhone || undefined,
+            gstin: profileSettings?.gstin || '',
+            fssai: profileSettings?.fssai || '',
+            logoDataUrl: profileSettings?.logoDataUrl || '',
+            billFooter: profileSettings?.billFooter || '',
+            currency: profileSettings?.currency || '₹',
+            paperSize: printerSettings?.paperSize || '80mm',
             cart: [...items],
             subtotal: bSub,
             cgstRate: billTotals.cgstRate,
@@ -1144,8 +1182,8 @@ export default function POS({
             });
         }
 
-        // Cash drawer pulse if cash was paid
-        if (tenderDetails.cash > 0) {
+        // Cash drawer pulse if cash was paid & drawer enabled in Printer Settings
+        if (tenderDetails.cash > 0 && printerSettings?.cashDrawerEnabled !== false) {
             try {
                 if (ipcRenderer && ipcRenderer.invoke) {
                     await ipcRenderer.invoke('open-cash-drawer');
@@ -1269,8 +1307,10 @@ export default function POS({
             }
         }
 
-        // Print final settled receipt
-        await handlePrintReceipt();
+        // Print final settled receipt if autoPrintBill is enabled
+        if (printerSettings?.autoPrintBill !== false) {
+            await handlePrintReceipt();
+        }
 
         // Reset Table to State 4: Settled / Empty (Green)
         if (currentOrderType === 'Dine-In') {
@@ -1332,6 +1372,12 @@ export default function POS({
             restaurantName: effectiveRestaurantName,
             restaurantAddress: effectiveRestaurantAddress || undefined,
             restaurantPhone: effectiveRestaurantPhone || undefined,
+            gstin: profileSettings?.gstin || '',
+            fssai: profileSettings?.fssai || '',
+            logoDataUrl: profileSettings?.logoDataUrl || '',
+            billFooter: profileSettings?.billFooter || '',
+            currency: profileSettings?.currency || '₹',
+            paperSize: printerSettings?.paperSize || '80mm',
             orderType: currentOrderType,
             createdAt: new Date().toLocaleString('en-IN', {
                 timeZone: 'Asia/Kolkata',
@@ -1690,32 +1736,6 @@ export default function POS({
                                         </div>
                                     </button>
 
-                                    <button
-                                        onClick={() => { setIsSidebarOpen(false); setShowStaffAuditModal(true); }}
-                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
-                                    >
-                                        <span className="text-lg p-2 rounded-lg bg-amber-500/10 text-amber-400 group-hover:bg-amber-500 group-hover:text-white transition-all">
-                                            🛡️
-                                        </span>
-                                        <div>
-                                            <div className="font-bold">Staff, PINs & Audit Log</div>
-                                            <div className="text-xs text-slate-400 font-normal">Roles, PIN changes & security history</div>
-                                        </div>
-                                    </button>
-
-                                    <button
-                                        onClick={() => { setIsSidebarOpen(false); setShowTaxModal(true); }}
-                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
-                                    >
-                                        <span className="text-lg p-2 rounded-lg bg-sky-500/10 text-sky-400 group-hover:bg-sky-500 group-hover:text-white transition-all">
-                                            ⚙️
-                                        </span>
-                                        <div>
-                                            <div className="font-bold">Tax (GST) & Round-Off</div>
-                                            <div className="text-xs text-slate-400 font-normal">Configure CGST, SGST & rounding</div>
-                                        </div>
-                                    </button>
-
                                     <div className="border-t border-slate-800 my-3"></div>
                                 </>
                             )}
@@ -1737,10 +1757,99 @@ export default function POS({
                             >
                                 <span>📋</span> Menu View
                             </button>
+
+                            <div className="border-t border-slate-800 my-3"></div>
+
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-3 py-1">
+                                Settings & Tools
+                            </div>
+
+                            {isManager && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('profile'); setShowThreeDotModal(true); }}
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                >
+                                    <span>🏪</span><span>Restaurant Profile / Settings</span>
+                                </button>
+                            )}
+                            {isManager && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setIsSidebarOpen(false); setShowStaffAuditModal(true); }}
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                >
+                                    <span>👥</span><span>Staff & PIN Management</span>
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('printer'); setShowThreeDotModal(true); }}
+                                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                            >
+                                <span>🖨️</span><span>{isManager ? 'Printer Settings' : 'Printer Test Print'}</span>
+                            </button>
+                            {isManager && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setIsSidebarOpen(false); setShowTaxModal(true); }}
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                >
+                                    <span>🧾</span><span>Tax (GST) Settings</span>
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('backup'); setShowThreeDotModal(true); }}
+                                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                            >
+                                <span>💾</span><span>{isManager ? 'Backup / Restore' : 'Backup Now'}</span>
+                            </button>
+                            {isManager && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('reports'); setShowThreeDotModal(true); }}
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                >
+                                    <span>📊</span><span>Reports Export (CSV / PDF)</span>
+                                </button>
+                            )}
+                            {isManager && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('subscription'); setShowThreeDotModal(true); }}
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                >
+                                    <span>👑</span><span>Subscription / Plan</span>
+                                </button>
+                            )}
+                            {isManager && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('updates'); setShowThreeDotModal(true); }}
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                >
+                                    <span>🔄</span><span>Check for Updates</span>
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('help'); setShowThreeDotModal(true); }}
+                                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                            >
+                                <span>🆘</span><span>Help / Support</span>
+                            </button>
                         </div>
 
                         {/* Drawer Footer */}
                         <div className="p-4 border-t border-slate-800 space-y-2 bg-slate-950">
+                            <button
+                                type="button"
+                                onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('logout'); setShowThreeDotModal(true); }}
+                                className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-all cursor-pointer"
+                            >
+                                <span>🚪</span><span>Logout</span>
+                            </button>
                             <div className="text-[10px] text-center text-slate-500">
                                 Dine360 POS • {effectiveRestaurantName}
                             </div>
@@ -1759,7 +1868,7 @@ export default function POS({
                             type="button"
                             onClick={() => setIsSidebarOpen(true)}
                             className="p-2 hover:bg-slate-100 rounded-xl text-slate-700 transition-colors cursor-pointer flex flex-col justify-center items-center gap-1 w-10 h-10 border border-slate-200 shadow-2xs"
-                            title="Open Sidebar Navigation (Dashboard, Inventory, Tables & QR)"
+                            title="Open Sidebar Menu (Navigation, Settings, Reports & Logout)"
                         >
                             <span className="w-5 h-0.5 bg-slate-800 rounded-full"></span>
                             <span className="w-5 h-0.5 bg-slate-800 rounded-full"></span>
@@ -1783,18 +1892,6 @@ export default function POS({
                             <span>👤 {currentUser?.name || 'Staff'} ({currentUser?.role === 'manager' ? 'Manager' : 'Cashier'})</span>
                         </div>
 
-                        {isManager && (
-                            <button
-                                type="button"
-                                onClick={() => setShowStaffAuditModal(true)}
-                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                                title="Staff, PINs & Audit Log"
-                            >
-                                <span>🛡️</span>
-                                <span>Staff & Audit</span>
-                            </button>
-                        )}
-
                         {/* Test Bell Sound Button */}
                         <button
                             type="button"
@@ -1809,7 +1906,7 @@ export default function POS({
                             <span>Test Bell</span>
                         </button>
 
-                        {/* View Switcher: Menu View vs Dine In (Theme Fast Food completely removed!) */}
+                        {/* View Switcher: Menu View vs Dine In */}
                         <div className="bg-gray-100 p-1 rounded-xl flex border border-gray-200 shadow-2xs">
                             <button
                                 onClick={() => setView("menu")}
@@ -1974,7 +2071,7 @@ export default function POS({
                 accentText="text-orange-500"
                 onPayAndPrint={handleOpenSplitModal}
                 onHoldAndPrintSuccess={handleHoldAndPrintSuccess}
-                selectedPrinter={selectedPrinter}
+                selectedPrinter={printerSettings?.kotPrinter || selectedPrinter}
                 activeTicketId={activeTicketId}
                 captain={captain}
                 setCaptain={setCaptain}
@@ -2006,6 +2103,34 @@ export default function POS({
                     setPrintStatus(`⚙️ Tax settings updated (${saved.gstEnabled ? `CGST ${saved.cgstRate}% + SGST ${saved.sgstRate}%` : 'GST Off'}, Round-Off ${saved.roundOffEnabled ? 'ON' : 'OFF'})`);
                     setTimeout(() => setPrintStatus(null), 4000);
                 }}
+            />
+
+            <ThreeDotSettingsModal
+                isOpen={showThreeDotModal}
+                initialTab={threeDotInitialTab}
+                onClose={() => setShowThreeDotModal(false)}
+                currentUser={currentUser}
+                restaurantId={effectiveRestaurantId}
+                licenseInfo={licenseInfo}
+                profileSettings={profileSettings}
+                printerSettings={printerSettings}
+                onProfileSaved={(saved) => {
+                    setProfileSettings(saved);
+                    if (onLicenseRefresh) onLicenseRefresh();
+                    setPrintStatus(`🏪 Profile updated: ${saved.restaurantName} (Synced to bills, QR & website)`);
+                    setTimeout(() => setPrintStatus(null), 4000);
+                }}
+                onPrinterSaved={(saved) => {
+                    setPrinterSettings(saved);
+                    setPrintStatus(`🖨️ Printer settings saved (${saved.paperSize}, ${saved.copies}x)`);
+                    setTimeout(() => setPrintStatus(null), 3500);
+                }}
+                onOpenSubscriptionPayment={() => onNavigate('subscription')}
+                onStaffLogout={() => onNavigate('logout')}
+                onRestaurantLoggedOut={() => onNavigate('device-logout')}
+                hasOpenTables={occupiedCount > 0 || billPrintedCount > 0 || deliveryPreOrders.length > 0}
+                lastSyncTime={lastSyncTime}
+                lastErrorMsg={lastErrorMsg}
             />
 
             {/* Split Billing & Multi-Tender Modal */}

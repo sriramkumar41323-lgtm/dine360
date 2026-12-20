@@ -15,6 +15,7 @@
     "preview": "vite preview",
     "electron:dev": "concurrently \"npm run dev\" \"electron .\""
   },
+
   "dependencies": {
     "@supabase/supabase-js": "^2.112.4",
     "axios": "^1.19.0",

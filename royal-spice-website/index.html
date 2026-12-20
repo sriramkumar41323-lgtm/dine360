@@ -378,7 +378,7 @@
                 </div>
                 <div>
                     <h3 class="text-white font-serif font-bold text-lg mb-4">Opening Hours</h3>
-                    <p class="text-gray-400 text-sm">Mon - Sun: 11:00 AM - 11:30 PM</p>
+                    <p id="footer-hours" class="text-gray-400 text-sm">Mon - Sun: 11:00 AM - 11:30 PM</p>
                 </div>
                 <div>
                     <h3 class="text-white font-serif font-bold text-lg mb-4">Location</h3>
@@ -476,6 +476,14 @@
         let currentTableName = null;
         let currentResId = DEFAULT_RESTAURANT_ID;
         let currentRestaurantProfile = null;
+        let currentProfileMeta = {
+            openingTime: '11:00',
+            closingTime: '23:30',
+            weeklyHoliday: 'None',
+            currency: '₹',
+            address: '',
+            logoDataUrl: ''
+        };
         let isStoreActiveFlag = true;
         let isRestaurantOpenNow = true;
         let cart = []; // ONLY NEW unsent items: [{ id, item_id, name, price, category, qty }]
@@ -486,12 +494,72 @@
             return `${count} item${count === 1 ? '' : 's'}`;
         }
 
+        function parseProfileMeta(locationValue) {
+            const base = {
+                openingTime: '11:00',
+                closingTime: '23:30',
+                weeklyHoliday: 'None',
+                currency: '₹',
+                address: '',
+                logoDataUrl: ''
+            };
+            if (!locationValue) return base;
+            if (typeof locationValue === 'string') {
+                const trimmed = locationValue.trim();
+                if (trimmed.startsWith('{')) {
+                    try {
+                        const parsed = JSON.parse(trimmed);
+                        return { ...base, ...parsed };
+                    } catch {
+                        return { ...base, address: locationValue };
+                    }
+                }
+                return { ...base, address: locationValue };
+            }
+            if (typeof locationValue === 'object') {
+                return { ...base, ...locationValue };
+            }
+            return base;
+        }
+
+        function parseHHMMToMins(hhmm, fallbackMins) {
+            if (!hhmm || typeof hhmm !== 'string' || !hhmm.includes(':')) return fallbackMins;
+            const [h, m] = hhmm.split(':').map(Number);
+            if (Number.isNaN(h) || Number.isNaN(m)) return fallbackMins;
+            return h * 60 + m;
+        }
+
+        function formatTime12h(hhmm) {
+            const mins = parseHHMMToMins(hhmm, 660);
+            const h24 = Math.floor(mins / 60) % 24;
+            const m = mins % 60;
+            const suffix = h24 >= 12 ? 'PM' : 'AM';
+            const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+            return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+        }
+
+        function getIstWeekdayName() {
+            return new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', weekday: 'long' }).format(new Date());
+        }
+
+        function isTodayWeeklyHoliday() {
+            const holiday = (currentProfileMeta?.weeklyHoliday || 'None').trim();
+            if (!holiday || holiday.toLowerCase() === 'none') return false;
+            return getIstWeekdayName().toLowerCase() === holiday.toLowerCase();
+        }
+
         function isOpenHoursIST() {
+            if (isTodayWeeklyHoliday()) return false;
             const now = new Date();
             const istTimeStr = now.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour12: false, hour: '2-digit', minute: '2-digit' });
             const [currHour, currMin] = istTimeStr.split(':').map(Number);
             const currTotalMins = currHour * 60 + currMin;
-            return currTotalMins >= 660 && currTotalMins <= 1410; // 11:00 AM - 11:30 PM IST
+            const openMins = parseHHMMToMins(currentProfileMeta?.openingTime, 660);
+            const closeMins = parseHHMMToMins(currentProfileMeta?.closingTime, 1410);
+            if (closeMins >= openMins) {
+                return currTotalMins >= openMins && currTotalMins <= closeMins;
+            }
+            return currTotalMins >= openMins || currTotalMins <= closeMins;
         }
 
         function getCartStorageKey() {
@@ -555,6 +623,7 @@
 
                 if (!error && data) {
                     currentRestaurantProfile = data;
+                    currentProfileMeta = parseProfileMeta(data.location);
                     if (data.is_active === false) isStoreActiveFlag = false;
                     const displayName = data.name || 'V.K';
                     document.title = `${displayName} - Menu & Table Booking`;
@@ -567,6 +636,7 @@
                     const footerCopy = document.getElementById('footer-copy-name');
                     const footerLocation = document.getElementById('footer-location');
                     const footerPhone = document.getElementById('footer-phone');
+                    const footerHours = document.getElementById('footer-hours');
 
                     if (navBrand && !currentTableId) navBrand.textContent = displayName.toUpperCase();
                     if (heroBrand) heroBrand.textContent = displayName;
@@ -575,19 +645,23 @@
                     if (footerBrand) footerBrand.textContent = displayName.toUpperCase();
                     if (footerCopy) footerCopy.textContent = displayName;
 
+                    if (footerHours) {
+                        const openLabel = formatTime12h(currentProfileMeta.openingTime);
+                        const closeLabel = formatTime12h(currentProfileMeta.closingTime);
+                        const holiday = currentProfileMeta.weeklyHoliday;
+                        footerHours.textContent = holiday && holiday !== 'None'
+                            ? `${openLabel} - ${closeLabel} (Closed ${holiday})`
+                            : `Mon - Sun: ${openLabel} - ${closeLabel}`;
+                    }
+
                     if (footerLocation && data.location) {
-                        let locText = data.location;
-                        try {
-                            const parsed = typeof data.location === 'string' && data.location.trim().startsWith('{')
-                                ? JSON.parse(data.location)
-                                : null;
-                            if (parsed && parsed.address) locText = parsed.address;
-                        } catch { }
+                        const locText = currentProfileMeta.address || (typeof data.location === 'string' && !data.location.trim().startsWith('{') ? data.location : 'India');
                         footerLocation.textContent = data.branch ? `${data.branch}, ${locText}` : locText;
                     }
                     if (footerPhone && data.phone) {
                         footerPhone.textContent = data.phone;
                     }
+                    applyOpenClosedUI(isOpenHoursIST() && isStoreActiveFlag, displayName);
                 }
             } catch (err) {
                 console.warn('Error loading restaurant profile:', err);
@@ -1465,6 +1539,10 @@
         function applyOpenClosedUI(isOpen, brandName) {
             isRestaurantOpenNow = Boolean(isOpen);
             const displayBrand = brandName || currentRestaurantProfile?.name || 'Our Restaurant';
+            const openLabel = formatTime12h(currentProfileMeta?.openingTime || '11:00');
+            const closeLabel = formatTime12h(currentProfileMeta?.closingTime || '23:30');
+            const holidayToday = isTodayWeeklyHoliday();
+            const hoursWindow = `${openLabel} – ${closeLabel} IST`;
 
             const statusBadge = document.getElementById('restaurant-status-badge');
             const statusBanner = document.getElementById('res-status-banner');
@@ -1479,14 +1557,17 @@
                     statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>🟢 Open Now</span>`;
                 } else {
                     statusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-bold border border-rose-500/50 bg-rose-950/40 text-rose-400 shrink-0';
-                    statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>🔴 Closed • Opens 11 AM</span>`;
+                    const closedShort = holidayToday ? 'Weekly Off' : `Opens ${openLabel}`;
+                    statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span><span>🔴 Closed • ${closedShort}</span>`;
                 }
             }
 
             if (menuClosedBanner) {
                 menuClosedBanner.classList.toggle('hidden', isRestaurantOpenNow);
                 if (menuClosedText) {
-                    menuClosedText.textContent = `${displayBrand} is currently closed (Open 11:00 AM – 11:30 PM IST). Ordering is paused until 11:00 AM — you can browse the menu or book a table below.`;
+                    menuClosedText.textContent = holidayToday
+                        ? `${displayBrand} is closed today for weekly holiday (${currentProfileMeta.weeklyHoliday}). You can browse the menu or book a table for another day below.`
+                        : `${displayBrand} is currently closed (Open ${hoursWindow}). Ordering is paused until ${openLabel} — you can browse the menu or book a table below.`;
                 }
             }
 
@@ -1507,7 +1588,7 @@
                         <span class="text-xl">🟢</span>
                         <div>
                             <strong class="font-bold text-white block">${escapeHtml(displayBrand)} is Open Now!</strong>
-                            <span>Dine-in & Takeaway service is live (11:00 AM – 11:30 PM IST). Book your table in advance below.</span>
+                            <span>Dine-in & Takeaway service is live (${hoursWindow}). Book your table in advance below.</span>
                         </div>
                     `;
                 } else {
@@ -1516,7 +1597,7 @@
                         <span class="text-xl">🔴</span>
                         <div>
                             <strong class="font-bold text-amber-300 block">${escapeHtml(displayBrand)} is Currently Closed</strong>
-                            <span>Kitchen operates 11:00 AM – 11:30 PM IST. You can still reserve a table for upcoming open hours!</span>
+                            <span>${holidayToday ? `Weekly holiday (${escapeHtml(currentProfileMeta.weeklyHoliday)}). ` : ''}Kitchen operates ${hoursWindow}. You can still reserve a table for upcoming open hours!</span>
                         </div>
                     `;
                 }
@@ -1526,25 +1607,26 @@
         }
 
         async function checkRestaurantOpenStatus() {
-            const isOpenHours = isOpenHoursIST();
             let isStoreActive = true;
             let brandName = currentRestaurantProfile?.name || 'V.K';
             try {
                 const { data } = await activeSupabase
                     .from('restaurants')
-                    .select('restaurant_id, name, is_active')
+                    .select('restaurant_id, name, location, is_active')
                     .eq('restaurant_id', currentResId)
                     .maybeSingle();
 
                 if (data) {
                     isStoreActive = data.is_active !== false;
                     if (data.name) brandName = data.name;
+                    if (data.location) currentProfileMeta = parseProfileMeta(data.location);
                 }
             } catch (err) {
                 console.warn('Restaurant status check fallback:', err);
             }
 
             isStoreActiveFlag = isStoreActive;
+            const isOpenHours = isOpenHoursIST();
             applyOpenClosedUI(isOpenHours && isStoreActive, brandName);
         }
 

@@ -383,6 +383,155 @@ export function saveTicket(orderData, callback) {
     });
 }
 
+export function getSalesReport({ startDate, endDate } = {}, callback) {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const sDate = startDate || today;
+    const eDate = endDate || sDate;
+
+    const ticketsSql = `
+        SELECT 
+            t.ticket_id,
+            t.order_type,
+            t.table_number,
+            t.captain,
+            t.subtotal,
+            t.tax,
+            COALESCE(t.cgst_rate, 2.5) AS cgst_rate,
+            COALESCE(t.sgst_rate, 2.5) AS sgst_rate,
+            COALESCE(t.round_off, 0) AS round_off,
+            COALESCE(t.discount, 0) AS discount,
+            COALESCE(t.service_charge, 0) AS service_charge,
+            t.grand_total,
+            t.payment_method,
+            t.created_at,
+            GROUP_CONCAT(COALESCE(NULLIF(ti.item_name, ''), i.name, 'Item') || ' (x' || ti.quantity || ')', ', ') AS item_summary
+        FROM tickets t
+        LEFT JOIN ticket_items ti ON t.ticket_id = ti.ticket_id
+        LEFT JOIN inventory i ON ti.item_id = i.item_id
+        WHERE t.status = 'paid'
+          AND date(t.created_at, 'localtime') BETWEEN ? AND ?
+        GROUP BY t.ticket_id
+        ORDER BY t.ticket_id DESC
+    `;
+
+    const itemsSql = `
+        SELECT 
+            COALESCE(NULLIF(ti.item_name, ''), i.name, 'Item') AS name,
+            COALESCE(NULLIF(ti.category, ''), i.category, 'General') AS category,
+            SUM(ti.quantity) AS total_qty,
+            SUM(ti.quantity * ti.price_at_time) AS total_sales
+        FROM ticket_items ti
+        JOIN tickets t ON ti.ticket_id = t.ticket_id
+        LEFT JOIN inventory i ON ti.item_id = i.item_id
+        WHERE t.status = 'paid'
+          AND date(t.created_at, 'localtime') BETWEEN ? AND ?
+        GROUP BY COALESCE(NULLIF(ti.item_name, ''), i.name, CAST(ti.item_id AS TEXT))
+        ORDER BY total_qty DESC
+    `;
+
+    db.all(ticketsSql, [sDate, eDate], (err, tickets) => {
+        if (err) return callback(err);
+
+        db.all(itemsSql, [sDate, eDate], (err2, itemSales) => {
+            if (err2) return callback(err2);
+
+            const paymentBreakup = { cash: 0, upi: 0, card: 0, other: 0 };
+            const taxGroups = {};
+            const summary = {
+                startDate: sDate,
+                endDate: eDate,
+                total_orders: 0,
+                total_revenue: 0,
+                subtotal: 0,
+                discount: 0,
+                tax: 0,
+                service_charge: 0,
+                round_off: 0,
+                dine_in_orders: 0,
+                dine_in_revenue: 0,
+                takeaway_orders: 0,
+                takeaway_revenue: 0
+            };
+
+            (tickets || []).forEach(t => {
+                const grand = Number(t.grand_total || 0);
+                const sub = Number(t.subtotal || 0);
+                const disc = Number(t.discount || 0);
+                const taxAmt = Number(t.tax || 0);
+                const svc = Number(t.service_charge || 0);
+                const rOff = Number(t.round_off || 0);
+
+                summary.total_orders += 1;
+                summary.total_revenue += grand;
+                summary.subtotal += sub;
+                summary.discount += disc;
+                summary.tax += taxAmt;
+                summary.service_charge += svc;
+                summary.round_off += rOff;
+
+                if (String(t.order_type || '').toLowerCase() === 'dine-in') {
+                    summary.dine_in_orders += 1;
+                    summary.dine_in_revenue += grand;
+                } else {
+                    summary.takeaway_orders += 1;
+                    summary.takeaway_revenue += grand;
+                }
+
+                // Tax slab grouping
+                const slabKey = `${Number(t.cgst_rate || 0)}% + ${Number(t.sgst_rate || 0)}%`;
+                if (!taxGroups[slabKey]) {
+                    taxGroups[slabKey] = { slab: slabKey, cgstRate: Number(t.cgst_rate || 0), sgstRate: Number(t.sgst_rate || 0), bills: 0, taxable: 0, tax: 0, total: 0 };
+                }
+                taxGroups[slabKey].bills += 1;
+                taxGroups[slabKey].taxable += Math.max(0, sub - disc);
+                taxGroups[slabKey].tax += taxAmt;
+                taxGroups[slabKey].total += grand;
+
+                // Payment breakup parser (supports Cash, UPI, Card, Split strings)
+                const pm = String(t.payment_method || 'Cash');
+                const cashMatch = pm.match(/Cash:\s*₹?([\d.]+)/i);
+                const upiMatch = pm.match(/UPI:\s*₹?([\d.]+)/i);
+                const cardMatch = pm.match(/Card:\s*₹?([\d.]+)/i);
+                const otherMatch = pm.match(/Other:\s*₹?([\d.]+)/i);
+
+                if (cashMatch || upiMatch || cardMatch || otherMatch) {
+                    if (cashMatch) paymentBreakup.cash += Number(cashMatch[1] || 0);
+                    if (upiMatch) paymentBreakup.upi += Number(upiMatch[1] || 0);
+                    if (cardMatch) paymentBreakup.card += Number(cardMatch[1] || 0);
+                    if (otherMatch) paymentBreakup.other += Number(otherMatch[1] || 0);
+                } else if (/upi/i.test(pm)) {
+                    paymentBreakup.upi += grand;
+                } else if (/card/i.test(pm)) {
+                    paymentBreakup.card += grand;
+                } else if (/cash/i.test(pm)) {
+                    paymentBreakup.cash += grand;
+                } else {
+                    paymentBreakup.other += grand;
+                }
+            });
+
+            callback(null, {
+                summary,
+                paymentBreakup,
+                taxBreakdown: Object.values(taxGroups),
+                itemSales: itemSales || [],
+                tickets: tickets || []
+            });
+        });
+    });
+}
+
+export function getSubscriptionPayments(callback) {
+    db.all(
+        'SELECT id, plan_name, amount, payment_method, transaction_id, validity_days, status, created_at FROM subscriptions_payments ORDER BY id DESC LIMIT 50',
+        [],
+        (err, rows) => {
+            if (err) return callback(err);
+            callback(null, rows || []);
+        }
+    );
+}
+
 export function getDashboardMetrics(callback) {
     db.serialize(() => {
         const summarySql = `

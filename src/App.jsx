@@ -221,6 +221,18 @@ export default function App() {
       return;
     }
 
+    if (screen === 'device-logout') {
+      if (currentUser?.role !== 'manager') return;
+      localStorage.removeItem('dine360_is_registered');
+      localStorage.removeItem('dine360_restaurant_id');
+      localStorage.removeItem('dine360_restaurant_name');
+      setLockReason('');
+      setCurrentUser(null);
+      setIsRegistered(false);
+      setCurrentScreen('pos');
+      return;
+    }
+
     if (screen === 'subscription' || screen === 'payment') {
       if (currentUser?.role !== 'manager') return;
       setShowPaymentModal(true);
@@ -371,6 +383,8 @@ export default function App() {
           <POS 
             onNavigate={handleNavigate} 
             currentUser={currentUser} 
+            licenseInfo={licenseInfo}
+            onLicenseRefresh={checkLicenseAndSecurity}
             activeTicketId={activeTicketId}
             setActiveTicketId={setActiveTicketId}
             restaurantId={licenseInfo?.restaurantId || localStorage.getItem('dine360_restaurant_id') || ''}

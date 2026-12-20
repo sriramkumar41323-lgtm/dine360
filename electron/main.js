@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import cron from 'node-cron';
@@ -17,6 +17,8 @@ import {
     closeTicket,
     markKotPrinted,
     getDashboardMetrics,
+    getSalesReport,
+    getSubscriptionPayments,
     getInventory,
     addInventoryItem,
     updateInventoryItem,
@@ -67,17 +69,17 @@ let mainWindow;
 
 const activeDbPath = path.join(app.getPath('userData'), 'dine360.sqlite');
 
-function getBackupDir() {
-    const backupDir = path.join(app.getPath('userData'), 'backups');
+function getBackupDir(customDir = null) {
+    const backupDir = customDir && fs.existsSync(customDir) ? customDir : path.join(app.getPath('userData'), 'backups');
     if (!fs.existsSync(backupDir)) {
         fs.mkdirSync(backupDir, { recursive: true });
     }
     return backupDir;
 }
 
-function backupDatabase() {
+function backupDatabase(customDir = null) {
     try {
-        const backupDir = getBackupDir();
+        const backupDir = getBackupDir(customDir);
         const now = new Date();
         const dateStr = now.toISOString().split('T')[0];
         const timeStr = now.toTimeString().split(' ')[0].replace(/:/g, '-');
@@ -90,6 +92,7 @@ function backupDatabase() {
         }
 
         fs.copyFileSync(activeDbPath, destPath);
+        saveSetting('last_backup_time', now.toISOString(), () => { });
         console.log(`Database backup created successfully: ${destPath}`);
 
         // Pruning logic: Keep at most 30 backup files
@@ -114,7 +117,7 @@ function backupDatabase() {
             });
         }
 
-        return { success: true, fileName, backupPath: destPath };
+        return { success: true, fileName, backupPath: destPath, backupDir, timestamp: now.toISOString() };
     } catch (err) {
         console.error('Database backup failed with exception:', err);
         return { success: false, error: err.message };
@@ -454,14 +457,191 @@ ipcMain.handle('save-setting', async (event, key, value) => {
     });
 });
 
-// 6. Manual Database Backup Trigger
+// 6. Manual Backup, Folder Selection, Restore, Reports & App Version IPCs
 ipcMain.handle('trigger-manual-backup', async () => {
-    return backupDatabase();
+    return new Promise((resolve) => {
+        getSetting('backup_dir', (err, customDir) => {
+            resolve(backupDatabase(!err ? customDir : null));
+        });
+    });
 });
 
 ipcMain.on('trigger-manual-backup', (event) => {
-    const res = backupDatabase();
-    event.reply('trigger-manual-backup-response', res);
+    getSetting('backup_dir', (err, customDir) => {
+        const res = backupDatabase(!err ? customDir : null);
+        event.reply('trigger-manual-backup-response', res);
+    });
+});
+
+ipcMain.handle('get-backup-info', async () => {
+    return new Promise((resolve) => {
+        getSetting('backup_dir', (err1, customDir) => {
+            getSetting('last_backup_time', (err2, lastBackupTime) => {
+                getSetting('auto_backup_time', (err3, autoBackupTime) => {
+                    const dir = getBackupDir(!err1 ? customDir : null);
+                    let files = [];
+                    try {
+                        files = fs.readdirSync(dir)
+                            .filter(f => f.endsWith('.sqlite'))
+                            .map(f => {
+                                const stat = fs.statSync(path.join(dir, f));
+                                return { fileName: f, sizeBytes: stat.size, modifiedAt: new Date(stat.mtimeMs).toISOString() };
+                            })
+                            .sort((a, b) => new Date(b.modifiedAt) - new Date(a.modifiedAt));
+                    } catch { }
+                    resolve({
+                        success: true,
+                        backupDir: dir,
+                        lastBackupTime: !err2 ? lastBackupTime : null,
+                        autoBackupTime: (!err3 && autoBackupTime) ? autoBackupTime : '03:00',
+                        files
+                    });
+                });
+            });
+        });
+    });
+});
+
+ipcMain.handle('select-backup-folder', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const res = await dialog.showOpenDialog(win || undefined, {
+        properties: ['openDirectory', 'createDirectory'],
+        title: 'Select Dine360 Backup Folder'
+    });
+    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+        return { success: false, canceled: true };
+    }
+    const chosen = res.filePaths[0];
+    await new Promise((r) => saveSetting('backup_dir', chosen, r));
+    return { success: true, backupDir: chosen };
+});
+
+ipcMain.handle('restore-backup', async (event, payload) => {
+    const { fileName, managerPin, initiatedBy } = payload || {};
+    if (!fileName) return { success: false, error: 'Select a backup file to restore.' };
+
+    const authRes = await new Promise((resolve) => {
+        verifyManagerPin(managerPin, (err, r) => resolve(err ? { success: false, error: err.message } : r));
+    });
+    if (!authRes?.success) {
+        return { success: false, error: authRes?.error || 'Manager PIN verification failed.' };
+    }
+
+    const customDir = await new Promise((resolve) => getSetting('backup_dir', (e, v) => resolve(e ? null : v)));
+    const dir = getBackupDir(customDir);
+    const targetPath = path.join(dir, path.basename(fileName));
+    if (!fs.existsSync(targetPath)) {
+        return { success: false, error: 'Backup file no longer exists.' };
+    }
+
+    // Mandatory automatic safety backup before overwriting current data
+    const safety = backupDatabase(dir);
+    if (!safety?.success) {
+        return { success: false, error: 'Could not create safety backup before restore.' };
+    }
+
+    try {
+        fs.copyFileSync(targetPath, activeDbPath);
+        logAuditEvent({
+            staff_id: initiatedBy?.user_id || authRes.manager.user_id,
+            staff_name: initiatedBy?.name || authRes.manager.name,
+            staff_role: 'manager',
+            action: 'backup_restored',
+            details: `Restored backup ${path.basename(fileName)} (Safety backup: ${safety.fileName})`
+        }, () => { });
+        return { success: true, safetyBackup: safety.fileName };
+    } catch (err) {
+        return { success: false, error: err.message || 'Restore failed' };
+    }
+});
+
+ipcMain.handle('get-sales-report', async (event, range) => {
+    return new Promise((resolve) => {
+        getSalesReport(range, (err, report) => {
+            if (err) {
+                console.error('get-sales-report error:', err);
+                resolve({ success: false, error: err.message });
+            } else {
+                resolve({ success: true, report });
+            }
+        });
+    });
+});
+
+ipcMain.handle('get-subscription-payments', async () => {
+    return new Promise((resolve) => {
+        getSubscriptionPayments((err, payments) => {
+            if (err) {
+                resolve({ success: false, payments: [] });
+            } else {
+                resolve({ success: true, payments });
+            }
+        });
+    });
+});
+
+ipcMain.handle('get-app-version', async () => {
+    return { success: true, version: app.getVersion() };
+});
+
+ipcMain.handle('check-for-updates', async () => {
+    try {
+        if (!app.isPackaged) {
+            return { success: true, status: 'dev', currentVersion: app.getVersion(), message: 'Running in development mode.' };
+        }
+        const result = await autoUpdater.checkForUpdates();
+        const latestVer = result?.updateInfo?.version || app.getVersion();
+        const hasUpdate = latestVer !== app.getVersion();
+        return {
+            success: true,
+            status: hasUpdate ? 'available' : 'latest',
+            currentVersion: app.getVersion(),
+            latestVersion: latestVer,
+            releaseNotes: typeof result?.updateInfo?.releaseNotes === 'string' ? result.updateInfo.releaseNotes : ''
+        };
+    } catch (err) {
+        return { success: false, currentVersion: app.getVersion(), error: err?.message || 'Unable to reach update server.' };
+    }
+});
+
+ipcMain.handle('prepare-update-restart', async () => {
+    const safety = backupDatabase();
+    return { success: Boolean(safety?.success), safetyBackup: safety?.fileName || null };
+});
+
+ipcMain.handle('test-print', async (event, { printerName = '', paperSize = '80mm', label = 'Test Print' } = {}) => {
+    const html = `
+        <!DOCTYPE html><html><head><meta charset="utf-8"><style>
+        @page { margin: 0; size: ${paperSize === '58mm' ? '58mm' : '80mm'} auto; }
+        body { font-family: monospace; width: ${paperSize === '58mm' ? '54mm' : '74mm'}; margin: 0 auto; padding: 10px 4px; text-align: center; }
+        </style></head><body>
+        <h3>DINE360 POS — TEST PRINT</h3>
+        <p>${label} (${paperSize})</p>
+        <p>Printer: ${printerName || 'System Default'}</p>
+        <p>${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
+        <p>--------------------------------</p>
+        <p>Printer alignment OK!</p>
+        </body></html>
+    `;
+    return new Promise((resolve) => {
+        const win = new BrowserWindow({ show: false, webPreferences: { nodeIntegration: false } });
+        win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+        win.webContents.on('did-finish-load', () => {
+            const opts = { silent: true, margins: { marginType: 'none' }, printBackground: true };
+            if (printerName) opts.deviceName = printerName;
+            win.webContents.print(opts, (ok, reason) => {
+                if (ok) {
+                    win.destroy();
+                    resolve({ success: true, silent: true });
+                } else {
+                    win.webContents.print({ silent: false, printBackground: true }, (ok2, reason2) => {
+                        win.destroy();
+                        resolve({ success: ok2, silent: false, error: ok2 ? null : (reason || reason2 || 'Print cancelled') });
+                    });
+                }
+            });
+        });
+    });
 });
 
 // 7. Get Connected Printers

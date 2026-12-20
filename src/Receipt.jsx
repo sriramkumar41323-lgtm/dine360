@@ -21,6 +21,12 @@ export default function Receipt({ ticket }) {
         restaurantName = 'Dine360 POS',
         restaurantAddress = '',
         restaurantPhone = '',
+        gstin = '',
+        fssai = '',
+        logoDataUrl = '',
+        billFooter = 'Thank you for dining with us! Please visit again',
+        currency = '₹',
+        paperSize = '80mm',
         tableNumber = '',
         captain = '',
         paymentMethod = 'Cash'
@@ -46,12 +52,17 @@ export default function Receipt({ ticket }) {
     const displayTicketNo = formatDisplayTicketNumber(ticketId, dailySeq);
 
     return (
-        <div id="printable-receipt" className="bg-white text-black p-4 font-mono text-xs w-[300px] mx-auto border border-gray-200 shadow-sm leading-tight select-text">
+        <div id="printable-receipt" className={`bg-white text-black p-4 font-mono text-xs mx-auto border border-gray-200 shadow-sm leading-tight select-text ${paperSize === '58mm' ? 'w-[220px]' : 'w-[300px]'}`}>
             {/* Header */}
             <div className="text-center space-y-1 mb-2">
+                {logoDataUrl && (
+                    <img src={logoDataUrl} alt={restaurantName} className="h-10 mx-auto object-contain mb-1" />
+                )}
                 <h2 className="font-extrabold text-base tracking-wider uppercase">{restaurantName}</h2>
                 {restaurantAddress && <p className="text-[10px] text-gray-700 leading-tight">{restaurantAddress}</p>}
                 {restaurantPhone && <p className="text-[10px] text-gray-700">Ph: {restaurantPhone}</p>}
+                {gstin && <p className="text-[10px] font-bold text-gray-800">GSTIN: {gstin}</p>}
+                {fssai && <p className="text-[10px] text-gray-700">FSSAI: {fssai}</p>}
             </div>
 
             <div className="text-center font-bold text-[10px] my-1">
@@ -154,8 +165,7 @@ export default function Receipt({ ticket }) {
 
             {/* Footer */}
             <div className="text-center space-y-1 mt-4 pt-2 text-[10px]">
-                <p className="font-bold">Thank you for dining with us!</p>
-                <p className="text-gray-500">Please visit again</p>
+                <p className="font-bold">{billFooter || 'Thank you for dining with us! Please visit again'}</p>
                 <div className="mt-2 text-[8px] text-gray-400">
                     Dine360 POS System
                 </div>
@@ -174,7 +184,7 @@ export default function Receipt({ ticket }) {
                         position: absolute !important;
                         left: 0 !important;
                         top: 0 !important;
-                        width: 80mm !important;
+                        width: ${paperSize === '58mm' ? '58mm' : '80mm'} !important;
                         margin: 0 !important;
                         padding: 8px !important;
                         border: none !important;
