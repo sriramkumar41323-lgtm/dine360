@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en" class="scroll-smooth">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -9,7 +10,9 @@
     <!-- Supabase JS Client -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap"
+        rel="stylesheet">
     <!-- FontAwesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script>
@@ -39,23 +42,34 @@
             background-color: #0f0f0f;
             color: #e5e5e5;
         }
-        h1, h2, h3, h4, .font-serif {
+
+        h1,
+        h2,
+        h3,
+        h4,
+        .font-serif {
             font-family: 'Playfair Display', serif;
         }
     </style>
 </head>
+
 <body class="bg-darkBg text-gray-200 antialiased selection:bg-gold selection:text-black">
 
-    <nav class="fixed top-0 left-0 w-full z-50 bg-black/85 backdrop-blur-md border-b border-gold/20 transition-all duration-300" id="navbar">
+    <nav class="fixed top-0 left-0 w-full z-50 bg-black/85 backdrop-blur-md border-b border-gold/20 transition-all duration-300"
+        id="navbar">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="flex items-center justify-between h-20">
                 <!-- Brand Logo & Live Status -->
                 <div class="flex items-center space-x-3">
                     <a href="#home" class="flex items-center space-x-2">
-                        <span id="nav-brand-name" class="text-2xl md:text-3xl font-serif font-bold tracking-wider text-gold uppercase">ROYAL SPICE</span>
-                        <span class="text-xs uppercase tracking-widest text-gray-400 hidden sm:inline-block">| Fine Dining</span>
+                        <span id="nav-brand-name"
+                            class="text-2xl md:text-3xl font-serif font-bold tracking-wider text-gold uppercase">ROYAL
+                            SPICE</span>
+                        <span class="text-xs uppercase tracking-widest text-gray-400 hidden sm:inline-block">| Fine
+                            Dining</span>
                     </a>
-                    <div id="restaurant-status-badge" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border border-emerald-500/50 bg-emerald-950/40 text-emerald-400">
+                    <div id="restaurant-status-badge"
+                        class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border border-emerald-500/50 bg-emerald-950/40 text-emerald-400">
                         <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                         <span>Open Now</span>
                     </div>
@@ -64,22 +78,27 @@
                 <!-- Desktop Menu -->
                 <div class="hidden md:flex items-center space-x-8">
                     <a href="#home" class="text-sm uppercase tracking-wider hover:text-gold transition-colors">Home</a>
-                    <a href="#about" class="text-sm uppercase tracking-wider hover:text-gold transition-colors">About</a>
+                    <a href="#about"
+                        class="text-sm uppercase tracking-wider hover:text-gold transition-colors">About</a>
                     <a href="#menu" class="text-sm uppercase tracking-wider hover:text-gold transition-colors">Menu</a>
-                    <a href="#reservation" class="text-sm uppercase tracking-wider hover:text-gold transition-colors">Reservation</a>
-                    <a href="#contact" class="text-sm uppercase tracking-wider hover:text-gold transition-colors">Contact</a>
+                    <a href="#reservation"
+                        class="text-sm uppercase tracking-wider hover:text-gold transition-colors">Reservation</a>
+                    <a href="#contact"
+                        class="text-sm uppercase tracking-wider hover:text-gold transition-colors">Contact</a>
                 </div>
 
                 <!-- Reserve Button -->
                 <div class="hidden md:flex items-center space-x-4">
-                    <a href="#reservation" class="px-6 py-2.5 border border-gold text-gold hover:bg-gold hover:text-black font-medium text-sm tracking-widest uppercase transition-all duration-300 rounded-full">
+                    <a href="#reservation"
+                        class="px-6 py-2.5 border border-gold text-gold hover:bg-gold hover:text-black font-medium text-sm tracking-widest uppercase transition-all duration-300 rounded-full">
                         Book a Table
                     </a>
                 </div>
 
                 <!-- Mobile Menu Button -->
                 <div class="md:hidden flex items-center space-x-3">
-                    <button id="mobile-menu-btn" onclick="toggleMobileMenu()" class="text-gold focus:outline-none text-2xl cursor-pointer">
+                    <button id="mobile-menu-btn" onclick="toggleMobileMenu()"
+                        class="text-gold focus:outline-none text-2xl cursor-pointer">
                         <i class="fa-solid fa-bars"></i>
                     </button>
                 </div>
@@ -88,13 +107,19 @@
 
         <!-- Mobile Dropdown Menu -->
         <div id="mobile-menu" class="hidden md:hidden bg-black/95 border-b border-gold/20 px-4 pt-2 pb-6 space-y-4">
-            <a href="#home" onclick="toggleMobileMenu(false)" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Home</a>
-            <a href="#about" onclick="toggleMobileMenu(false)" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">About</a>
-            <a href="#menu" onclick="toggleMobileMenu(false)" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Menu</a>
-            <a href="#reservation" onclick="toggleMobileMenu(false)" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Reservation</a>
-            <a href="#contact" onclick="toggleMobileMenu(false)" class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Contact</a>
+            <a href="#home" onclick="toggleMobileMenu(false)"
+                class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Home</a>
+            <a href="#about" onclick="toggleMobileMenu(false)"
+                class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">About</a>
+            <a href="#menu" onclick="toggleMobileMenu(false)"
+                class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Menu</a>
+            <a href="#reservation" onclick="toggleMobileMenu(false)"
+                class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Reservation</a>
+            <a href="#contact" onclick="toggleMobileMenu(false)"
+                class="block text-center text-sm uppercase tracking-wider hover:text-gold py-2">Contact</a>
             <div class="text-center pt-2">
-                <a href="#reservation" onclick="toggleMobileMenu(false)" class="inline-block w-full py-3 bg-gold text-black font-semibold text-sm tracking-widest uppercase rounded-full">
+                <a href="#reservation" onclick="toggleMobileMenu(false)"
+                    class="inline-block w-full py-3 bg-gold text-black font-semibold text-sm tracking-widest uppercase rounded-full">
                     Book a Table
                 </a>
             </div>
@@ -103,7 +128,8 @@
 
     <section id="home" class="relative h-screen flex items-center justify-center overflow-hidden">
         <div class="absolute inset-0 z-0">
-            <img src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1920&q=80" alt="Restaurant Ambiance" class="w-full h-full object-cover filter brightness-50 scale-105">
+            <img src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1920&q=80"
+                alt="Restaurant Ambiance" class="w-full h-full object-cover filter brightness-50 scale-105">
             <div class="absolute inset-0 bg-gradient-to-t from-darkBg via-black/40 to-black/60"></div>
         </div>
 
@@ -118,11 +144,13 @@
                 Experience heritage recipes crafted with aromatic spices, fresh ingredients, and royal hospitality.
             </p>
             <div class="flex flex-col sm:flex-row justify-center items-center gap-4">
-                <a href="#reservation" class="w-full sm:w-auto px-8 py-4 bg-gold text-black font-semibold uppercase tracking-wider rounded-full hover:bg-gold-light transition-all duration-300 shadow-lg shadow-gold/20">
-                    Book a Table
+                <a href="#menu"
+                    class="w-full sm:w-auto px-8 py-4 bg-gold text-black font-semibold uppercase tracking-wider rounded-full hover:bg-gold-light transition-all duration-300 shadow-lg shadow-gold/20">
+                    🛵 Pre-Order Takeaway
                 </a>
-                <a href="#menu" class="w-full sm:w-auto px-8 py-4 border border-white/40 text-white font-semibold uppercase tracking-wider rounded-full hover:border-gold hover:text-gold transition-all duration-300">
-                    Explore Menu
+                <a href="#reservation"
+                    class="w-full sm:w-auto px-8 py-4 border border-gold text-gold font-semibold uppercase tracking-wider rounded-full hover:bg-gold hover:text-black transition-all duration-300">
+                    Book a Table
                 </a>
             </div>
         </div>
@@ -133,22 +161,33 @@
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
                 <div class="grid grid-cols-2 gap-4 relative">
                     <div class="space-y-4">
-                        <img src="https://images.unsplash.com/photo-1550966871-3ed3cdb5ed0c?auto=format&fit=crop&w=600&q=80" alt="Restaurant Interior Ambiance" class="rounded-lg shadow-2xl object-cover h-64 w-full border border-gold/10">
-                        <img src="https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=600&q=80" alt="Fine Dining Setup" class="rounded-lg shadow-2xl object-cover h-80 w-full border border-gold/10">
+                        <img src="https://images.unsplash.com/photo-1550966871-3ed3cdb5ed0c?auto=format&fit=crop&w=600&q=80"
+                            alt="Restaurant Interior Ambiance"
+                            class="rounded-lg shadow-2xl object-cover h-64 w-full border border-gold/10">
+                        <img src="https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=600&q=80"
+                            alt="Fine Dining Setup"
+                            class="rounded-lg shadow-2xl object-cover h-80 w-full border border-gold/10">
                     </div>
                     <div class="space-y-4 pt-12">
-                        <img src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=600&q=80" alt="Royal Dining Hall" class="rounded-lg shadow-2xl object-cover h-80 w-full border border-gold/10">
-                        <img src="https://images.unsplash.com/photo-1578474846511-04ba529f0b88?auto=format&fit=crop&w=600&q=80" alt="Bar and Lounge" class="rounded-lg shadow-2xl object-cover h-64 w-full border border-gold/10">
+                        <img src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=600&q=80"
+                            alt="Royal Dining Hall"
+                            class="rounded-lg shadow-2xl object-cover h-80 w-full border border-gold/10">
+                        <img src="https://images.unsplash.com/photo-1578474846511-04ba529f0b88?auto=format&fit=crop&w=600&q=80"
+                            alt="Bar and Lounge"
+                            class="rounded-lg shadow-2xl object-cover h-64 w-full border border-gold/10">
                     </div>
                 </div>
 
                 <div>
-                    <span class="text-gold uppercase tracking-[0.2em] text-sm font-semibold block mb-3">Our Heritage</span>
+                    <span class="text-gold uppercase tracking-[0.2em] text-sm font-semibold block mb-3">Our
+                        Heritage</span>
                     <h2 class="text-3xl sm:text-5xl font-serif font-bold text-white mb-6 leading-tight">
                         Royal Recipes & <span class="text-gold italic">Timeless Tradition</span>
                     </h2>
                     <p class="text-gray-300 text-base sm:text-lg mb-6 leading-relaxed font-light">
-                        At <span id="about-brand-name">Royal Spice</span>, we bring centuries-old culinary traditions straight to your table. Every dish is crafted with hand-ground spices, fresh farm ingredients, and authentic passion, served in an exquisite ambiance.
+                        At <span id="about-brand-name">Royal Spice</span>, we bring centuries-old culinary traditions
+                        straight to your table. Every dish is crafted with hand-ground spices, fresh farm ingredients,
+                        and authentic passion, served in an exquisite ambiance.
                     </p>
                     <div class="grid grid-cols-2 gap-6 my-8 border-y border-white/10 py-6">
                         <div>
@@ -172,14 +211,23 @@
     <section id="menu" class="py-24 bg-[#141414] relative">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="text-center max-w-3xl mx-auto mb-12">
-                <span class="text-gold uppercase tracking-[0.2em] text-sm font-semibold block mb-3">Culinary Masterpieces</span>
-                <h2 id="menu-heading" class="text-3xl sm:text-5xl font-serif font-bold text-white mb-4">Our Signature Menu</h2>
-                <p class="text-gray-400 text-base sm:text-lg font-light">Explore our handcrafted starters, rich gravies, aromatic biryanis, and refreshing beverages.</p>
+                <span class="text-gold uppercase tracking-[0.2em] text-sm font-semibold block mb-3">Culinary
+                    Masterpieces</span>
+                <h2 id="menu-heading" class="text-3xl sm:text-5xl font-serif font-bold text-white mb-4">Our Signature
+                    Menu</h2>
+                <p class="text-gray-400 text-base sm:text-lg font-light">Explore our handcrafted starters, rich gravies,
+                    aromatic biryanis, and refreshing beverages.</p>
+                <div id="takeaway-mode-banner"
+                    class="mt-5 inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-gold/10 border border-gold/35 text-gold text-xs sm:text-sm font-semibold">
+                    <span>🛵</span>
+                    <span>Pre-Order Takeaway: Order before leaving home & we'll pack it fresh for pickup!</span>
+                </div>
             </div>
 
             <!-- Dynamic Category Filter Tabs (Built from Supabase inventory categories) -->
             <div id="menu-category-tabs" class="flex justify-center flex-wrap gap-3 mb-12">
-                <button onclick="filterMenu('all', this)" class="menu-tab active px-6 py-2.5 rounded-full text-sm uppercase tracking-wider font-semibold transition-all duration-300 bg-gold text-black cursor-pointer">All</button>
+                <button onclick="filterMenu('all', this)"
+                    class="menu-tab active px-6 py-2.5 rounded-full text-sm uppercase tracking-wider font-semibold transition-all duration-300 bg-gold text-black cursor-pointer">All</button>
             </div>
 
             <!-- Menu Grid (Dynamically Populated from Supabase) -->
@@ -199,15 +247,18 @@
                 <div class="absolute top-0 right-0 w-32 h-32 bg-gold/5 rounded-full filter blur-2xl"></div>
 
                 <div class="text-center mb-8">
-                    <span class="text-gold uppercase tracking-[0.2em] text-sm font-semibold block mb-2">Table Booking</span>
+                    <span class="text-gold uppercase tracking-[0.2em] text-sm font-semibold block mb-2">Table
+                        Booking</span>
                     <h2 class="text-3xl sm:text-4xl font-serif font-bold text-white">Choose Your Table & Reserve</h2>
                     <p class="text-gray-400 text-xs sm:text-sm mt-2 max-w-lg mx-auto">
-                        Reserve your preferred dining table in advance with custom time ranges. Non-overlapping slots prevent double bookings.
+                        Reserve your preferred dining table in advance with custom time ranges. Non-overlapping slots
+                        prevent double bookings.
                     </p>
                 </div>
 
                 <!-- Restaurant Open / Closed Status Notice Banner -->
-                <div id="res-status-banner" class="mb-6 p-4 rounded-xl border text-xs sm:text-sm flex items-center gap-3">
+                <div id="res-status-banner"
+                    class="mb-6 p-4 rounded-xl border text-xs sm:text-sm flex items-center gap-3">
                     <!-- Populated dynamically via JS -->
                 </div>
 
@@ -215,19 +266,25 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
                         <div>
                             <label class="block text-sm font-medium text-gray-300 mb-2">Full Name</label>
-                            <input type="text" id="res-name" required class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold" placeholder="Enter your full name">
+                            <input type="text" id="res-name" required
+                                class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold"
+                                placeholder="Enter your full name">
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-gray-300 mb-2">Phone Number</label>
-                            <input type="tel" id="res-phone" required class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold" placeholder="e.g. 9876543210">
+                            <input type="tel" id="res-phone" required
+                                class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold"
+                                placeholder="e.g. 9876543210">
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-gray-300 mb-2">Booking Date</label>
-                            <input type="date" id="res-date" required onchange="handleDateOrTableChange()" class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold">
+                            <input type="date" id="res-date" required onchange="handleDateOrTableChange()"
+                                class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold">
                         </div>
                         <div>
                             <label class="block text-sm font-medium text-gray-300 mb-2">Party Size (Guests)</label>
-                            <select id="res-guests" class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold cursor-pointer">
+                            <select id="res-guests"
+                                class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold cursor-pointer">
                                 <option value="2">2 Guests</option>
                                 <option value="4" selected>4 Guests</option>
                                 <option value="6">6 Guests</option>
@@ -237,18 +294,21 @@
                         </div>
                         <div class="sm:col-span-2">
                             <label class="block text-sm font-medium text-gray-300 mb-2">Select Table & Seating</label>
-                            <select id="res-table" onchange="handleDateOrTableChange()" class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold cursor-pointer">
+                            <select id="res-table" onchange="handleDateOrTableChange()"
+                                class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold cursor-pointer">
                                 <option value="">Loading tables...</option>
                             </select>
                         </div>
 
                         <!-- Booked Slots & Live Availability Card for Selected Table & Date -->
-                        <div id="booked-slots-card" class="sm:col-span-2 p-4 rounded-xl border border-gold/30 bg-black/60 text-xs">
+                        <div id="booked-slots-card"
+                            class="sm:col-span-2 p-4 rounded-xl border border-gold/30 bg-black/60 text-xs">
                             <div class="flex items-center justify-between mb-2">
                                 <span class="font-bold text-gold text-sm flex items-center gap-1.5">
                                     <span>📅</span> Table Availability on Selected Date
                                 </span>
-                                <span id="booked-slots-count" class="text-[11px] text-gray-400">Loading bookings...</span>
+                                <span id="booked-slots-count" class="text-[11px] text-gray-400">Loading
+                                    bookings...</span>
                             </div>
                             <div id="booked-slots-list" class="space-y-1.5 text-gray-300">
                                 <!-- Dynamic slot pills -->
@@ -260,33 +320,41 @@
                                 <label class="block text-sm font-medium text-gray-300">From (Start Time)</label>
                                 <span class="text-[10px] text-gray-400">Operating: 11:00 AM - 11:30 PM</span>
                             </div>
-                            <input type="time" id="res-time" required onchange="handleTimeChange()" class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold">
+                            <input type="time" id="res-time" required onchange="handleTimeChange()"
+                                class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold">
                         </div>
 
                         <div>
                             <div class="flex justify-between items-center mb-2">
                                 <label class="block text-sm font-medium text-gray-300">To (End Time)</label>
                                 <div class="flex gap-1.5">
-                                    <button type="button" onclick="addDurationToStartTime(60)" class="text-[10px] bg-white/10 hover:bg-gold hover:text-black px-2 py-0.5 rounded text-gray-300 transition-colors cursor-pointer">+1h</button>
-                                    <button type="button" onclick="addDurationToStartTime(75)" class="text-[10px] bg-gold/20 hover:bg-gold hover:text-black text-gold px-2 py-0.5 rounded font-bold transition-colors cursor-pointer">+1h 15m (Rec.)</button>
+                                    <button type="button" onclick="addDurationToStartTime(60)"
+                                        class="text-[10px] bg-white/10 hover:bg-gold hover:text-black px-2 py-0.5 rounded text-gray-300 transition-colors cursor-pointer">+1h</button>
+                                    <button type="button" onclick="addDurationToStartTime(75)"
+                                        class="text-[10px] bg-gold/20 hover:bg-gold hover:text-black text-gold px-2 py-0.5 rounded font-bold transition-colors cursor-pointer">+1h
+                                        15m (Rec.)</button>
                                 </div>
                             </div>
-                            <input type="time" id="res-end-time" required onchange="handleTimeChange()" class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold">
+                            <input type="time" id="res-end-time" required onchange="handleTimeChange()"
+                                class="w-full bg-black border border-white/10 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-gold">
                         </div>
 
                         <!-- Realtime Conflict Alert Message -->
-                        <div id="slot-conflict-alert" class="sm:col-span-2 hidden p-3.5 rounded-xl border text-xs font-semibold leading-relaxed">
+                        <div id="slot-conflict-alert"
+                            class="sm:col-span-2 hidden p-3.5 rounded-xl border text-xs font-semibold leading-relaxed">
                             <!-- Injected dynamically -->
                         </div>
                     </div>
 
-                    <button id="res-submit-btn" type="submit" class="w-full py-4 bg-gold text-black font-bold uppercase tracking-wider rounded-xl hover:bg-gold-light transition-all shadow-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+                    <button id="res-submit-btn" type="submit"
+                        class="w-full py-4 bg-gold text-black font-bold uppercase tracking-wider rounded-xl hover:bg-gold-light transition-all shadow-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                         Confirm Reservation
                     </button>
                 </form>
 
                 <!-- Success Box -->
-                <div id="success-box" class="hidden mt-6 p-4 bg-green-900/40 border border-green-500/50 rounded-lg text-center text-green-200">
+                <div id="success-box"
+                    class="hidden mt-6 p-4 bg-green-900/40 border border-green-500/50 rounded-lg text-center text-green-200">
                     <i class="fa-solid fa-circle-check text-green-400 text-xl mr-2"></i>
                     <span id="success-msg"></span>
                 </div>
@@ -299,7 +367,8 @@
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="grid grid-cols-1 md:grid-cols-4 gap-10 mb-12">
                 <div class="space-y-4">
-                    <span id="footer-brand-name" class="text-2xl font-serif font-bold tracking-wider text-gold uppercase">ROYAL SPICE</span>
+                    <span id="footer-brand-name"
+                        class="text-2xl font-serif font-bold tracking-wider text-gold uppercase">ROYAL SPICE</span>
                     <p class="text-gray-400 text-sm leading-relaxed font-light">
                         The ultimate destination for authentic Indian fine dining, rich gravies, and royal hospitality.
                     </p>
@@ -325,13 +394,15 @@
 
     <!-- Cart Slide-Over Drawer Modal -->
     <div id="cart-drawer" class="hidden fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex justify-end">
-        <div class="bg-cardBg border-l border-gold/30 w-full max-w-md h-full p-6 flex flex-col justify-between shadow-2xl">
+        <div
+            class="bg-cardBg border-l border-gold/30 w-full max-w-md h-full p-6 flex flex-col justify-between shadow-2xl">
             <div class="flex items-center justify-between pb-4 border-b border-white/10">
                 <div>
-                    <h3 class="text-xl font-serif font-bold text-gold">Your Table Cart</h3>
+                    <h3 id="drawer-title" class="text-xl font-serif font-bold text-gold">Your Table Cart</h3>
                     <p id="drawer-table-label" class="text-xs text-gray-400 mt-0.5">Dine-In Order</p>
                 </div>
-                <button onclick="closeCartDrawer()" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center font-bold cursor-pointer">
+                <button onclick="closeCartDrawer()"
+                    class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center font-bold cursor-pointer">
                     ✕
                 </button>
             </div>
@@ -342,15 +413,30 @@
 
             <div class="pt-4 border-t border-white/10 space-y-3">
                 <div class="grid grid-cols-2 gap-2">
-                    <input type="text" id="order-customer-name" placeholder="Your Name (Optional)" class="bg-black border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-gold">
-                    <input type="tel" id="order-customer-phone" placeholder="Phone (Optional)" class="bg-black border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-gold">
+                    <input type="text" id="order-customer-name" placeholder="Your Name (Optional)"
+                        class="bg-black border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-gold">
+                    <input type="tel" id="order-customer-phone" placeholder="Phone (Optional)"
+                        class="bg-black border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-gold">
+                </div>
+                <div id="pickup-eta-wrap" class="hidden">
+                    <label for="order-pickup-eta" class="block text-[11px] font-semibold text-gray-400 mb-1">Estimated
+                        Arrival / Pickup Time</label>
+                    <select id="order-pickup-eta"
+                        class="w-full bg-black border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-gold cursor-pointer">
+                        <option value="In 15 mins">In 15 mins</option>
+                        <option value="In 20 mins" selected>In 20 mins</option>
+                        <option value="In 30 mins">In 30 mins</option>
+                        <option value="In 45 mins">In 45 mins</option>
+                        <option value="In 1 hour">In 1 hour</option>
+                    </select>
                 </div>
                 <div id="cart-drawer-breakdown" class="space-y-1 text-xs text-gray-400"></div>
                 <div class="flex justify-between items-center text-base font-bold pt-1">
                     <span id="cart-drawer-total-label" class="text-gray-300">Total Amount</span>
                     <span id="cart-drawer-total" class="text-gold text-xl font-serif">₹0.00</span>
                 </div>
-                <button id="drawer-send-btn" onclick="placeOrder(currentTableId, currentResId)" class="w-full py-3.5 bg-gold hover:bg-gold-light disabled:opacity-40 disabled:cursor-not-allowed text-black font-bold uppercase tracking-wider rounded-xl transition-all shadow-lg cursor-pointer flex items-center justify-center gap-2 text-sm">
+                <button id="drawer-send-btn" onclick="placeOrder(currentTableId, currentResId)"
+                    class="w-full py-3.5 bg-gold hover:bg-gold-light disabled:opacity-40 disabled:cursor-not-allowed text-black font-bold uppercase tracking-wider rounded-xl transition-all shadow-lg cursor-pointer flex items-center justify-center gap-2 text-sm">
                     <i class="fa-solid fa-bell-concierge"></i> Send Order to Counter
                 </button>
             </div>
@@ -366,7 +452,7 @@
         // =========================================================================
         const SUPABASE_URL = 'https://gdeqycudvaooypkoiqkj.supabase.co';
         const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdkZXF5Y3VkdmFvb3lwa29pcWtqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwOTM0MzUsImV4cCI6MjEwMzY2OTQzNX0.foEik180bUqWRtVAALsKukt_gE7HeCdWk1A3DOwV0u4';
-        const DEFAULT_RESTAURANT_ID = 'D360-RAJ-4866';
+        const DEFAULT_RESTAURANT_ID = 'D360-RAJ-6061';
 
         const activeSupabase = window.supabase
             ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
@@ -395,7 +481,7 @@
             return String(cat || 'General').trim().toLowerCase();
         }
 
-        window.toggleMobileMenu = function(forceState) {
+        window.toggleMobileMenu = function (forceState) {
             const mobileMenu = document.getElementById('mobile-menu');
             if (!mobileMenu) return;
             if (typeof forceState === 'boolean') {
@@ -442,7 +528,7 @@
                                 ? JSON.parse(data.location)
                                 : null;
                             if (parsed && parsed.address) locText = parsed.address;
-                        } catch {}
+                        } catch { }
                         footerLocation.textContent = data.branch ? `${data.branch}, ${locText}` : locText;
                     }
                     if (footerPhone && data.phone) {
@@ -612,9 +698,68 @@
                 .reduce((sum, i) => sum + i.qty, 0);
         }
 
+        function getTakeawayStorageKey() {
+            return `royal_spice_takeaway_orders_${currentResId || DEFAULT_RESTAURANT_ID}`;
+        }
+
+        function getSavedTakeawayOrderIds() {
+            try {
+                const raw = localStorage.getItem(getTakeawayStorageKey());
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+            } catch {
+                return [];
+            }
+        }
+
+        function saveTakeawayOrderId(orderId) {
+            if (!orderId) return;
+            try {
+                const existing = getSavedTakeawayOrderIds();
+                if (!existing.includes(orderId)) {
+                    existing.push(orderId);
+                    localStorage.setItem(getTakeawayStorageKey(), JSON.stringify(existing.slice(-20)));
+                }
+            } catch { }
+        }
+
+        function pruneTakeawayOrderIds(activeIds) {
+            try {
+                localStorage.setItem(getTakeawayStorageKey(), JSON.stringify(activeIds || []));
+            } catch { }
+        }
+
         async function loadPastTableOrders() {
-            if (!currentTableId || !currentResId) {
+            if (!currentResId) {
                 pastOrders = [];
+                updateCartSummaryUI();
+                return;
+            }
+
+            // Takeaway Pre-Order mode (no table_id): load active orders saved in localStorage for this customer
+            if (!currentTableId) {
+                const savedIds = getSavedTakeawayOrderIds();
+                if (savedIds.length === 0) {
+                    pastOrders = [];
+                    updateCartSummaryUI();
+                    return;
+                }
+                try {
+                    const { data, error } = await activeSupabase
+                        .from('restaurant_orders')
+                        .select('*')
+                        .eq('restaurant_id', currentResId)
+                        .in('id', savedIds)
+                        .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed', 'Confirmed', 'Preparing'])
+                        .order('created_at', { ascending: true });
+
+                    if (!error && data) {
+                        pastOrders = data;
+                        pruneTakeawayOrderIds(data.map(o => o.id));
+                    }
+                } catch (err) {
+                    console.warn('Error loading takeaway pre-orders:', err);
+                }
                 updateCartSummaryUI();
                 return;
             }
@@ -662,25 +807,23 @@
                 const isVeg = String(item.type || '').toLowerCase() === 'veg';
                 const price = Number(item.price) || 0;
                 const qty = getCartItemQty(itemId);
-                const alreadyOrderedQty = currentTableId ? getPastItemQtyByName(item.name) : 0;
+                const alreadyOrderedQty = getPastItemQtyByName(item.name);
 
-                let actionHtml = `<span class="text-gold font-serif font-bold text-lg">₹${price.toFixed(2)}</span>`;
-                if (currentTableId) {
-                    if (qty > 0) {
-                        actionHtml = `
-                            <div class="flex items-center gap-2 bg-black/70 border border-gold/50 rounded-xl p-1 shrink-0">
-                                <button onclick="changeQty('${escapeHtml(itemId)}', -1)" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer">-</button>
-                                <span class="w-6 text-center text-sm font-bold text-gold">${qty}</span>
-                                <button onclick="changeQty('${escapeHtml(itemId)}', 1)" class="w-8 h-8 rounded-lg bg-gold hover:bg-gold-light text-black font-bold cursor-pointer">+</button>
-                            </div>
-                        `;
-                    } else {
-                        actionHtml = `
-                            <button onclick="addToCart('${escapeHtml(itemId)}')" class="px-4 py-2.5 bg-gold text-black font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-gold-light transition-all shadow-md cursor-pointer flex items-center gap-1.5 shrink-0">
-                                <i class="fa-solid fa-cart-plus"></i> Add
-                            </button>
-                        `;
-                    }
+                let actionHtml;
+                if (qty > 0) {
+                    actionHtml = `
+                        <div class="flex items-center gap-2 bg-black/70 border border-gold/50 rounded-xl p-1 shrink-0">
+                            <button onclick="changeQty('${escapeHtml(itemId)}', -1)" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer">-</button>
+                            <span class="w-6 text-center text-sm font-bold text-gold">${qty}</span>
+                            <button onclick="changeQty('${escapeHtml(itemId)}', 1)" class="w-8 h-8 rounded-lg bg-gold hover:bg-gold-light text-black font-bold cursor-pointer">+</button>
+                        </div>
+                    `;
+                } else {
+                    actionHtml = `
+                        <button onclick="addToCart('${escapeHtml(itemId)}')" class="px-4 py-2.5 bg-gold text-black font-bold text-xs uppercase tracking-wider rounded-xl hover:bg-gold-light transition-all shadow-md cursor-pointer flex items-center gap-1.5 shrink-0">
+                            <i class="fa-solid fa-cart-plus"></i> Add
+                        </button>
+                    `;
                 }
 
                 return `
@@ -707,7 +850,7 @@
             }).join('');
         }
 
-        window.filterMenu = function(categoryKey) {
+        window.filterMenu = function (categoryKey) {
             activeCategoryFilter = categoryKey || 'all';
             renderCategoryTabs(activeMenuItems);
             renderMenuCards();
@@ -733,15 +876,50 @@
             const reservationSection = document.getElementById('reservation');
             const menuSection = document.getElementById('menu');
 
+            const takeawayBanner = document.getElementById('takeaway-mode-banner');
+            const pickupWrap = document.getElementById('pickup-eta-wrap');
+            if (takeawayBanner) takeawayBanner.classList.add('hidden');
+            if (pickupWrap) pickupWrap.classList.add('hidden');
             if (heroSection) heroSection.style.display = 'none';
             if (aboutSection) aboutSection.style.display = 'none';
             if (reservationSection) reservationSection.style.display = 'none';
             if (menuSection) menuSection.classList.add('pt-28');
 
+            ensureLiveCartBar(tableId, resId);
+            updateTableDisplayLabels();
+        }
+
+        function initTakeawayMode(resId) {
+            const drawerTitle = document.getElementById('drawer-title');
+            const drawerLabel = document.getElementById('drawer-table-label');
+            const nameInput = document.getElementById('order-customer-name');
+            const phoneInput = document.getElementById('order-customer-phone');
+            const pickupWrap = document.getElementById('pickup-eta-wrap');
+
+            if (drawerTitle) drawerTitle.textContent = 'Your Takeaway Cart';
+            if (drawerLabel) drawerLabel.textContent = '🛵 Pre-Order Takeaway • Pickup at Counter';
+            if (nameInput) nameInput.placeholder = 'Your Name (Required)*';
+            if (phoneInput) phoneInput.placeholder = 'Phone Number (Required)*';
+            if (pickupWrap) pickupWrap.classList.remove('hidden');
+
+            try {
+                const savedCustomer = JSON.parse(localStorage.getItem('royal_spice_takeaway_customer') || 'null');
+                if (savedCustomer) {
+                    if (nameInput && !nameInput.value && savedCustomer.name) nameInput.value = savedCustomer.name;
+                    if (phoneInput && !phoneInput.value && savedCustomer.phone) phoneInput.value = savedCustomer.phone;
+                }
+            } catch { }
+
+            ensureLiveCartBar(null, resId);
+            updateCartSummaryUI();
+        }
+
+        function ensureLiveCartBar(tableId, resId) {
             if (!document.getElementById('live-cart-bar')) {
+                const isTakeaway = !tableId;
                 const cartBar = document.createElement('div');
                 cartBar.id = 'live-cart-bar';
-                cartBar.className = 'fixed bottom-0 w-full bg-black/95 border-t border-gold/40 p-4 z-50 flex items-center justify-between gap-3 max-w-4xl mx-auto rounded-t-2xl shadow-2xl backdrop-blur-md';
+                cartBar.className = `fixed bottom-0 w-full bg-black/95 border-t border-gold/40 p-4 z-50 flex items-center justify-between gap-3 max-w-4xl mx-auto rounded-t-2xl shadow-2xl backdrop-blur-md ${isTakeaway ? 'hidden' : ''}`;
                 cartBar.style.left = '50%';
                 cartBar.style.transform = 'translateX(-50%)';
                 cartBar.innerHTML = `
@@ -751,7 +929,7 @@
                             <span id="cart-badge-count" class="hidden absolute -top-2 -right-2 bg-gold text-black text-[10px] font-black w-5 h-5 rounded-full flex items-center justify-center">0</span>
                         </div>
                         <div class="min-w-0">
-                            <p id="cart-bar-table-title" class="text-white text-sm font-semibold truncate">Table Order</p>
+                            <p id="cart-bar-table-title" class="text-white text-sm font-semibold truncate">${isTakeaway ? '🛵 Pre-Order Takeaway' : 'Table Order'}</p>
                             <p class="text-gray-300 text-xs" id="cart-item-count">0 items • ₹0.00</p>
                         </div>
                     </div>
@@ -759,15 +937,13 @@
                         <button type="button" id="btn-view-cart" onclick="openCartDrawer()" class="px-3.5 sm:px-4 py-3 bg-white/10 hover:bg-white/20 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all cursor-pointer">
                             View Orders
                         </button>
-                        <button id="btn-send-order" disabled onclick="placeOrder('${escapeHtml(tableId)}', '${escapeHtml(resId)}')" class="px-4 sm:px-5 py-3 bg-gold text-black font-bold text-xs sm:text-sm uppercase tracking-wider rounded-xl hover:bg-gold-light disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-lg cursor-pointer flex items-center gap-2">
-                            <i class="fa-solid fa-bell-concierge"></i> Send Order
+                        <button id="btn-send-order" disabled onclick="placeOrder(${tableId ? `'${escapeHtml(tableId)}'` : 'null'}, '${escapeHtml(resId || currentResId)}')" class="px-4 sm:px-5 py-3 bg-gold text-black font-bold text-xs sm:text-sm uppercase tracking-wider rounded-xl hover:bg-gold-light disabled:opacity-40 disabled:cursor-not-allowed transition-all shadow-lg cursor-pointer flex items-center gap-2">
+                            <i class="fa-solid fa-bell-concierge"></i> ${isTakeaway ? 'Order Takeaway' : 'Send Order'}
                         </button>
                     </div>
                 `;
                 document.body.appendChild(cartBar);
             }
-
-            updateTableDisplayLabels();
         }
 
         // 5. Cart Management (+ / - / Remove / Drawer + Running Past Orders)
@@ -786,6 +962,11 @@
             const drawerTotalLabel = document.getElementById('cart-drawer-total-label');
             const drawerBreakdown = document.getElementById('cart-drawer-breakdown');
             const drawerSendBtn = document.getElementById('drawer-send-btn');
+            const liveCartBar = document.getElementById('live-cart-bar');
+
+            if (liveCartBar && !currentTableId) {
+                liveCartBar.classList.toggle('hidden', combinedQty === 0);
+            }
 
             if (counter) {
                 if (past.totalQty > 0 && newQty > 0) {
@@ -818,7 +999,9 @@
             }
 
             if (drawerTotalLabel) {
-                drawerTotalLabel.textContent = past.totalQty > 0 ? 'Running Table Total' : 'Total Amount';
+                drawerTotalLabel.textContent = past.totalQty > 0
+                    ? (currentTableId ? 'Running Table Total' : 'Total Takeaway Amount')
+                    : 'Total Amount';
             }
             if (drawerTotal) {
                 drawerTotal.innerText = `₹${grandTotal.toFixed(2)}`;
@@ -841,12 +1024,13 @@
                 }
             }
             if (drawerSendBtn) {
+                const actionWord = currentTableId ? 'Send' : 'Order Takeaway:';
                 drawerSendBtn.disabled = newQty === 0;
                 drawerSendBtn.innerHTML = newQty > 0
-                    ? `<i class="fa-solid fa-bell-concierge"></i> Send ${newQty} New Item${newQty === 1 ? '' : 's'} (₹${newAmt.toFixed(2)})`
+                    ? `<i class="fa-solid fa-bell-concierge"></i> ${actionWord} ${newQty} Item${newQty === 1 ? '' : 's'} (₹${newAmt.toFixed(2)})`
                     : (past.totalQty > 0
-                        ? `<i class="fa-solid fa-check"></i> All Items Sent (Add New Items Above)`
-                        : `<i class="fa-solid fa-bell-concierge"></i> Add Items to Send`);
+                        ? `<i class="fa-solid fa-check"></i> All Items Sent (Add More Above)`
+                        : `<i class="fa-solid fa-bell-concierge"></i> Add Items to Order`);
             }
 
             renderMenuCards();
@@ -914,7 +1098,7 @@
                                     <div class="flex items-center gap-2 flex-wrap">
                                         <h4 class="text-sm font-semibold text-gray-100 truncate">${escapeHtml(item.name)}</h4>
                                         <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${item.kot_printed === 1 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}">
-                                            ${item.kot_printed === 1 ? '✓ In Kitchen' : '⏳ At Counter'}
+                                            ${item.kot_printed === 1 ? (currentTableId ? '✓ In Kitchen' : '📦 Packing Ready') : '⏳ At Counter'}
                                         </span>
                                     </div>
                                     <p class="text-xs text-gray-400 mt-0.5">₹${item.price.toFixed(2)} x ${item.qty}</p>
@@ -929,18 +1113,18 @@
             container.innerHTML = html;
         }
 
-        window.openCartDrawer = function() {
+        window.openCartDrawer = function () {
             renderCartDrawerItems();
             const drawer = document.getElementById('cart-drawer');
             if (drawer) drawer.classList.remove('hidden');
         };
 
-        window.closeCartDrawer = function() {
+        window.closeCartDrawer = function () {
             const drawer = document.getElementById('cart-drawer');
             if (drawer) drawer.classList.add('hidden');
         };
 
-        window.addToCart = function(itemId) {
+        window.addToCart = function (itemId) {
             const item = activeMenuItems.find(i => String(i.item_id || i.id) === String(itemId));
             if (!item) return;
 
@@ -962,7 +1146,7 @@
             showToast(`${item.name} added to cart!`, 'info');
         };
 
-        window.changeQty = function(itemId, delta) {
+        window.changeQty = function (itemId, delta) {
             const idx = cart.findIndex(c => String(c.id) === String(itemId));
             if (idx === -1) return;
 
@@ -973,7 +1157,7 @@
             updateCartSummaryUI();
         };
 
-        window.removeFromCart = function(itemId) {
+        window.removeFromCart = function (itemId) {
             cart = cart.filter(c => String(c.id) !== String(itemId));
             updateCartSummaryUI();
         };
@@ -987,9 +1171,8 @@
                 toast.className = 'fixed top-5 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-full text-sm font-semibold shadow-2xl transition-all duration-300 pointer-events-none flex items-center gap-2';
                 document.body.appendChild(toast);
             }
-            toast.className = `fixed top-5 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-2xl max-w-[90vw] w-max text-center text-sm font-semibold shadow-2xl transition-all duration-300 pointer-events-none flex items-center gap-2 ${
-                type === 'success' ? 'bg-emerald-600 text-white' : type === 'error' ? 'bg-rose-600 text-white' : 'bg-gold text-black'
-            }`;
+            toast.className = `fixed top-5 left-1/2 -translate-x-1/2 z-[9999] px-5 py-3 rounded-2xl max-w-[90vw] w-max text-center text-sm font-semibold shadow-2xl transition-all duration-300 pointer-events-none flex items-center gap-2 ${type === 'success' ? 'bg-emerald-600 text-white' : type === 'error' ? 'bg-rose-600 text-white' : 'bg-gold text-black'
+                }`;
             toast.textContent = (type === 'success' ? '✓ ' : type === 'error' ? '✕ ' : '🛒 ') + message;
             toast.style.transform = 'translate(-50%, 0)';
             toast.style.opacity = '1';
@@ -1001,10 +1184,38 @@
         }
 
         // 6. Place Order directly into Supabase restaurant_orders table
-        window.placeOrder = async function(tableId, resId) {
+        window.placeOrder = async function (tableId, resId) {
             if (cart.length === 0) {
                 showToast('Please add at least one item to your cart.', 'error');
                 return;
+            }
+
+            const targetRes = resId || currentResId || DEFAULT_RESTAURANT_ID;
+            const targetTable = tableId || currentTableId || null;
+            const isTakeaway = !targetTable;
+
+            const nameEl = document.getElementById('order-customer-name');
+            const phoneEl = document.getElementById('order-customer-phone');
+            const pickupEl = document.getElementById('order-pickup-eta');
+            const customerName = nameEl?.value.trim() || null;
+            const customerPhone = phoneEl?.value.trim() || null;
+            const pickupEta = pickupEl?.value || 'In 20 mins';
+
+            if (isTakeaway && (!customerName || !customerPhone)) {
+                openCartDrawer();
+                showToast('Please enter your Name & Phone for Takeaway pickup.', 'error');
+                if (!customerName && nameEl) nameEl.focus();
+                else if (!customerPhone && phoneEl) phoneEl.focus();
+                return;
+            }
+
+            if (isTakeaway) {
+                try {
+                    localStorage.setItem('royal_spice_takeaway_customer', JSON.stringify({
+                        name: customerName,
+                        phone: customerPhone
+                    }));
+                } catch { }
             }
 
             const total = cart.reduce((sum, item) => sum + (Number(item.price) * Number(item.qty)), 0);
@@ -1013,17 +1224,15 @@
             if (sendBtn) { sendBtn.disabled = true; sendBtn.innerText = 'Sending...'; }
             if (drawerBtn) { drawerBtn.disabled = true; drawerBtn.innerText = 'Sending Order...'; }
 
-            const targetRes = resId || currentResId || DEFAULT_RESTAURANT_ID;
-            const targetTable = tableId || currentTableId;
-            const labelName = currentTableName || `Table ${targetTable}`;
-            const customerName = document.getElementById('order-customer-name')?.value.trim() || null;
-            const customerPhone = document.getElementById('order-customer-phone')?.value.trim() || null;
+            const labelName = isTakeaway
+                ? `Takeaway • ${customerName} (${pickupEta})`
+                : (currentTableName || `Table ${targetTable}`);
 
             const baseOrderPayload = {
                 restaurant_id: targetRes,
-                table_id: targetTable,
+                table_id: isTakeaway ? null : String(targetTable),
                 table_name: labelName,
-                order_type: 'Dine-In',
+                order_type: isTakeaway ? 'Takeaway' : 'Dine-In',
                 items: cart.map(i => ({
                     id: i.item_id || i.id,
                     item_id: i.item_id || i.id,
@@ -1041,17 +1250,19 @@
                 ? { ...baseOrderPayload, customer_name: customerName, customer_phone: customerPhone }
                 : baseOrderPayload;
 
-            let { error } = await activeSupabase.from('restaurant_orders').insert([fullOrderPayload]);
+            let insertRes = await activeSupabase.from('restaurant_orders').insert([fullOrderPayload]).select('id');
 
             // Fallback if existing Supabase table doesn't have customer_name / customer_phone columns yet
-            if (error && /customer_name|customer_phone|schema cache/i.test(error.message || '')) {
-                const retryRes = await activeSupabase.from('restaurant_orders').insert([baseOrderPayload]);
-                error = retryRes.error;
+            if (insertRes.error && /customer_name|customer_phone|schema cache/i.test(insertRes.error.message || '')) {
+                insertRes = await activeSupabase.from('restaurant_orders').insert([baseOrderPayload]).select('id');
             }
+
+            const error = insertRes.error;
+            const insertedRow = Array.isArray(insertRes.data) ? insertRes.data[0] : insertRes.data;
 
             if (sendBtn) {
                 sendBtn.disabled = false;
-                sendBtn.innerHTML = '<i class="fa-solid fa-bell-concierge"></i> Send Order';
+                sendBtn.innerHTML = `<i class="fa-solid fa-bell-concierge"></i> ${isTakeaway ? 'Order Takeaway' : 'Send Order'}`;
             }
             if (drawerBtn) {
                 drawerBtn.disabled = false;
@@ -1063,8 +1274,12 @@
                 return;
             }
 
+            if (isTakeaway && insertedRow?.id) {
+                saveTakeawayOrderId(insertedRow.id);
+            }
+
             closeCartDrawer();
-            showToast('🎉 New Order Sent to Cashier!', 'success');
+            showToast(isTakeaway ? '🛵 Pre-Order Takeaway Sent!' : '🎉 New Order Sent to Cashier!', 'success');
             cart = [];
             await loadPastTableOrders();
             const updatedPast = getPastOrderedSummary();
@@ -1074,22 +1289,24 @@
             modal.innerHTML = `
                 <div class="bg-cardBg border border-gold/40 rounded-3xl p-6 max-w-sm w-full text-center shadow-2xl">
                     <div class="w-16 h-16 rounded-full bg-amber-500/20 text-amber-400 text-3xl flex items-center justify-center mx-auto mb-4 border border-amber-500/40">
-                        📝
+                        ${isTakeaway ? '🛵' : '📝'}
                     </div>
-                    <h3 class="text-2xl font-serif font-bold text-gold mb-2">Order Received at Counter!</h3>
+                    <h3 class="text-2xl font-serif font-bold text-gold mb-2">${isTakeaway ? 'Takeaway Pre-Order Sent!' : 'Order Received at Counter!'}</h3>
                     <p class="text-gray-300 text-sm mb-3 leading-relaxed">
-                        Your new items for <strong>${escapeHtml(labelName)}</strong> have been sent. You can view all ordered items & running bill in <strong>My Orders</strong> below.
+                        ${isTakeaway
+                    ? `Thanks <strong>${escapeHtml(customerName)}</strong>! Our team received your takeaway order (${escapeHtml(pickupEta)}) and will pack it fresh for pickup.`
+                    : `Your new items for <strong>${escapeHtml(labelName)}</strong> have been sent. You can view all ordered items & running bill in <strong>My Orders</strong> below.`}
                     </p>
                     <div class="p-3 bg-emerald-950/40 rounded-xl border border-emerald-500/30 text-xs text-emerald-300 mb-3 flex items-center justify-between">
-                        <span>Running Table Total (${updatedPast.totalQty} items):</span>
+                        <span>${isTakeaway ? 'Takeaway Total' : 'Running Table Total'} (${updatedPast.totalQty} items):</span>
                         <strong class="text-gold text-sm">₹${updatedPast.totalAmount.toFixed(2)}</strong>
                     </div>
                     <div class="p-3 bg-white/5 rounded-xl border border-white/10 text-xs text-amber-300 mb-5 flex items-center justify-center gap-2">
                         <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-                        <span>Awaiting Cashier KOT Approval</span>
+                        <span>${isTakeaway ? 'Sent to POS Delivery / Packing Desk' : 'Awaiting Cashier KOT Approval'}</span>
                     </div>
                     <button onclick="this.closest('.fixed').remove()" class="w-full py-3 bg-gold text-black font-bold uppercase tracking-wider rounded-xl hover:bg-gold-light transition-all cursor-pointer">
-                        Order More Items
+                        ${isTakeaway ? 'Done' : 'Order More Items'}
                     </button>
                 </div>
             `;
@@ -1123,7 +1340,7 @@
             return sA < eB && eA > sB;
         }
 
-        window.addDurationToStartTime = function(mins) {
+        window.addDurationToStartTime = function (mins) {
             const startInput = document.getElementById('res-time');
             const endInput = document.getElementById('res-end-time');
             if (!startInput || !endInput) return;
@@ -1308,14 +1525,14 @@
             listEl.innerHTML = slotsHtml;
         }
 
-        window.handleDateOrTableChange = function() {
+        window.handleDateOrTableChange = function () {
             const dateInput = document.getElementById('res-date');
             if (dateInput && dateInput.value) {
                 fetchDateReservations(dateInput.value);
             }
         };
 
-        window.handleTimeChange = function() {
+        window.handleTimeChange = function () {
             const startInput = document.getElementById('res-time');
             const endInput = document.getElementById('res-end-time');
             const tableSelect = document.getElementById('res-table');
@@ -1386,7 +1603,7 @@
         };
 
         // 11. Table Reservation Submission strictly scoped to currentResId
-        window.handleReservation = async function(event) {
+        window.handleReservation = async function (event) {
             event.preventDefault();
 
             const name = document.getElementById('res-name').value.trim();
@@ -1499,12 +1716,12 @@
             if (currentTableId) {
                 transformToDineInMenu(currentTableId, currentResId);
                 await loadTableInfo(currentTableId);
+            } else {
+                initTakeawayMode(currentResId);
             }
 
             await loadDynamicMenu(currentTableId, currentResId);
-            if (currentTableId) {
-                await loadPastTableOrders();
-            }
+            await loadPastTableOrders();
 
             const resDate = document.getElementById('res-date');
             const resTime = document.getElementById('res-time');
@@ -1565,20 +1782,19 @@
                 })
                 .subscribe();
 
-            if (currentTableId) {
-                activeSupabase
-                    .channel(`website-table-orders-${currentResId}-${currentTableId}`)
-                    .on('postgres_changes', {
-                        event: '*',
-                        schema: 'public',
-                        table: 'restaurant_orders',
-                        filter: `restaurant_id=eq.${currentResId}`
-                    }, () => {
-                        loadPastTableOrders();
-                    })
-                    .subscribe();
-            }
+            activeSupabase
+                .channel(`website-orders-${currentResId}-${currentTableId || 'takeaway'}`)
+                .on('postgres_changes', {
+                    event: '*',
+                    schema: 'public',
+                    table: 'restaurant_orders',
+                    filter: `restaurant_id=eq.${currentResId}`
+                }, () => {
+                    loadPastTableOrders();
+                })
+                .subscribe();
         });
     </script>
 </body>
+
 </html>
