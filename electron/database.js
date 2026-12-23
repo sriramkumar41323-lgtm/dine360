@@ -276,6 +276,36 @@ async function executeMigrationsSequential() {
         });
     }
 
+    // Version 8 -> 9 Migration: Metadata (restaurant_id, created_by, created_at), stock/availability & background cloud sync tracking
+    if (currentVersion < 9) {
+        console.log('Executing SQLite Schema Migration [Version 8 -> 9]...');
+        await runTransactionStep('Version 8 -> 9', async () => {
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN restaurant_id TEXT");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN created_by TEXT");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN cloud_synced INTEGER DEFAULT 0");
+            await dbExecAddColumn("ALTER TABLE tickets ADD COLUMN synced_at TEXT");
+
+            await dbExecAddColumn("ALTER TABLE ticket_items ADD COLUMN restaurant_id TEXT");
+            await dbExecAddColumn("ALTER TABLE ticket_items ADD COLUMN created_by TEXT");
+            await dbExecAddColumn("ALTER TABLE ticket_items ADD COLUMN created_at DATETIME");
+            await dbRunAsync("UPDATE ticket_items SET created_at = CURRENT_TIMESTAMP WHERE created_at IS NULL");
+
+            await dbExecAddColumn("ALTER TABLE inventory ADD COLUMN restaurant_id TEXT");
+            await dbExecAddColumn("ALTER TABLE inventory ADD COLUMN created_by TEXT");
+            await dbExecAddColumn("ALTER TABLE inventory ADD COLUMN stock_qty INTEGER DEFAULT 100");
+            await dbExecAddColumn("ALTER TABLE inventory ADD COLUMN is_active INTEGER DEFAULT 1");
+            await dbExecAddColumn("ALTER TABLE inventory ADD COLUMN created_at DATETIME");
+            await dbExecAddColumn("ALTER TABLE inventory ADD COLUMN updated_at DATETIME");
+            await dbRunAsync("UPDATE inventory SET created_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE created_at IS NULL");
+
+            await dbExecAddColumn("ALTER TABLE subscriptions_payments ADD COLUMN restaurant_id TEXT");
+            await dbExecAddColumn("ALTER TABLE subscriptions_payments ADD COLUMN created_by TEXT");
+
+            await dbRunAsync('CREATE INDEX IF NOT EXISTS idx_tickets_cloud_synced ON tickets(status, cloud_synced)');
+            await dbRunAsync('PRAGMA user_version = 9');
+        });
+    }
+
     const finalRow = await dbGetAsync('PRAGMA user_version');
     return finalRow ? finalRow.user_version : currentVersion;
 }
@@ -318,69 +348,81 @@ export function saveTicket(orderData, callback) {
     const payment_method = safeData.paymentMethod || safeData.payment_method || 'Cash';
     const status = safeData.status || 'paid';
     const captain = safeData.captain || null;
+    const created_by = safeData.createdBy || safeData.created_by || captain || 'Staff';
     const cgst_rate = safeData.cgstRate !== undefined ? Number(safeData.cgstRate) : 2.5;
     const sgst_rate = safeData.sgstRate !== undefined ? Number(safeData.sgstRate) : 2.5;
     const round_off = Number(safeData.roundOff || 0);
     const discount = Number(safeData.discount || 0);
     const service_charge = Number(safeData.serviceCharge || 0);
     const total_paid = safeData.totalPaid !== undefined ? Number(safeData.totalPaid) : (safeData.total_paid !== undefined ? Number(safeData.total_paid) : (status === 'open' ? 0 : grand_total));
+    const cloud_synced = safeData.cloudSynced ? 1 : 0;
     const items = safeData.cartItems || safeData.items || [];
 
-    db.serialize(() => {
-        db.run('BEGIN TRANSACTION');
+    const finishWithResId = (resolvedResId) => {
+        const resId = safeData.restaurantId || safeData.restaurant_id || resolvedResId || null;
 
-        const insertTicketSql = `
-            INSERT INTO tickets (order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid, captain, cgst_rate, sgst_rate, round_off, discount, service_charge)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `;
+        db.serialize(() => {
+            db.run('BEGIN TRANSACTION');
 
-        db.run(insertTicketSql, [order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid, captain, cgst_rate, sgst_rate, round_off, discount, service_charge], function (err) {
-            if (err) {
-                db.run('ROLLBACK');
-                return callback(err);
-            }
-
-            const ticketId = this.lastID;
-
-            if (!items || items.length === 0) {
-                db.run('COMMIT');
-                return callback(null, ticketId);
-            }
-
-            const insertItemSql = `
-                INSERT INTO ticket_items (ticket_id, item_id, item_name, category, quantity, price_at_time, kot_printed)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+            const insertTicketSql = `
+                INSERT INTO tickets (order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid, captain, cgst_rate, sgst_rate, round_off, discount, service_charge, restaurant_id, created_by, cloud_synced)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `;
 
-            const stmt = db.prepare(insertItemSql);
-            let hasError = false;
-            let pendingCount = items.length;
+            db.run(insertTicketSql, [order_type, table_number, subtotal, tax, grand_total, payment_method, status, total_paid, captain, cgst_rate, sgst_rate, round_off, discount, service_charge, resId, created_by, cloud_synced], function (err) {
+                if (err) {
+                    db.run('ROLLBACK');
+                    return callback(err);
+                }
 
-            items.forEach((item) => {
-                const rawId = item.id || item.item_id;
-                const itemId = Number(rawId) || 0;
-                const itemName = item.name || item.item_name || 'Item';
-                const itemCategory = item.category || 'General';
-                const quantity = item.qty || item.quantity || 1;
-                const priceAtTime = item.price || item.price_at_time || 0;
-                const kotPrinted = (item.kot_printed === 1 || item.kot_printed === true || item.kotPrinted === 1) ? 1 : 0;
+                const ticketId = this.lastID;
 
-                stmt.run([ticketId, itemId, itemName, itemCategory, quantity, priceAtTime, kotPrinted], (itemErr) => {
-                    if (itemErr && !hasError) {
-                        hasError = true;
-                        db.run('ROLLBACK');
-                        return callback(itemErr);
-                    }
-                    pendingCount--;
-                    if (pendingCount === 0 && !hasError) {
-                        stmt.finalize();
-                        db.run('COMMIT');
-                        return callback(null, ticketId);
-                    }
+                if (!items || items.length === 0) {
+                    db.run('COMMIT');
+                    return callback(null, ticketId);
+                }
+
+                const insertItemSql = `
+                    INSERT INTO ticket_items (ticket_id, item_id, item_name, category, quantity, price_at_time, kot_printed, restaurant_id, created_by, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                `;
+
+                const stmt = db.prepare(insertItemSql);
+                let hasError = false;
+                let pendingCount = items.length;
+
+                items.forEach((item) => {
+                    const rawId = item.id || item.item_id;
+                    const itemId = Number(rawId) || 0;
+                    const itemName = item.name || item.item_name || 'Item';
+                    const itemCategory = item.category || 'General';
+                    const quantity = item.qty || item.quantity || 1;
+                    const priceAtTime = item.price || item.price_at_time || 0;
+                    const kotPrinted = (item.kot_printed === 1 || item.kot_printed === true || item.kotPrinted === 1) ? 1 : 0;
+
+                    stmt.run([ticketId, itemId, itemName, itemCategory, quantity, priceAtTime, kotPrinted, resId, created_by], (itemErr) => {
+                        if (itemErr && !hasError) {
+                            hasError = true;
+                            db.run('ROLLBACK');
+                            return callback(itemErr);
+                        }
+                        pendingCount--;
+                        if (pendingCount === 0 && !hasError) {
+                            stmt.finalize();
+                            db.run('COMMIT');
+                            return callback(null, ticketId);
+                        }
+                    });
                 });
             });
         });
-    });
+    };
+
+    if (safeData.restaurantId || safeData.restaurant_id) {
+        finishWithResId(safeData.restaurantId || safeData.restaurant_id);
+    } else {
+        getSetting('restaurant_id', (err, val) => finishWithResId(!err ? val : null));
+    }
 }
 
 function getIstDateString(daysAgo = 0) {
@@ -646,25 +688,49 @@ export function getDashboardMetrics(callback) {
     });
 }
 
-export function getInventory(callback) {
-    db.all('SELECT * FROM inventory ORDER BY item_id ASC', [], (err, rows) => {
-        if (err) return callback(err);
-        callback(null, rows || []);
+export function getInventory(callbackOrActiveOnly, maybeCallback) {
+    let activeOnly = false;
+    let cb = callbackOrActiveOnly;
+    if (typeof callbackOrActiveOnly === 'boolean') {
+        activeOnly = callbackOrActiveOnly;
+        cb = maybeCallback;
+    }
+    const sql = activeOnly
+        ? 'SELECT * FROM inventory WHERE COALESCE(is_active, 1) = 1 ORDER BY item_id ASC'
+        : 'SELECT * FROM inventory ORDER BY item_id ASC';
+    db.all(sql, [], (err, rows) => {
+        if (err) return cb(err);
+        cb(null, (rows || []).map(r => ({
+            ...r,
+            is_active: r.is_active === undefined || r.is_active === null ? true : Boolean(r.is_active),
+            stock_qty: r.stock_qty === undefined || r.stock_qty === null ? 100 : Number(r.stock_qty)
+        })));
     });
 }
 
 export function addInventoryItem(item, callback) {
-    const { item_id, id, name, price, category, type } = item;
+    const { item_id, id, name, price, category, type, restaurant_id, restaurantId, created_by, createdBy, stock_qty, is_active } = item || {};
     const explicitId = Number(item_id || id);
+    const activeInt = is_active === false || is_active === 0 ? 0 : 1;
+    const stockVal = stock_qty !== undefined && stock_qty !== null ? Number(stock_qty) : 100;
+    const resId = restaurant_id || restaurantId || null;
+    const staffName = created_by || createdBy || 'Manager';
+
     if (explicitId && !isNaN(explicitId)) {
-        const sql = 'INSERT OR REPLACE INTO inventory (item_id, name, price, category, type) VALUES (?, ?, ?, ?, ?)';
-        db.run(sql, [explicitId, name, Number(price), category, type], function (err) {
+        const sql = `
+            INSERT OR REPLACE INTO inventory (item_id, name, price, category, type, restaurant_id, created_by, stock_qty, is_active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM inventory WHERE item_id = ?), CURRENT_TIMESTAMP), CURRENT_TIMESTAMP)
+        `;
+        db.run(sql, [explicitId, name, Number(price), category, type, resId, staffName, stockVal, activeInt, explicitId], function (err) {
             if (err) return callback(err);
             callback(null, explicitId);
         });
     } else {
-        const sql = 'INSERT INTO inventory (name, price, category, type) VALUES (?, ?, ?, ?)';
-        db.run(sql, [name, Number(price), category, type], function (err) {
+        const sql = `
+            INSERT INTO inventory (name, price, category, type, restaurant_id, created_by, stock_qty, is_active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        `;
+        db.run(sql, [name, Number(price), category, type, resId, staffName, stockVal, activeInt], function (err) {
             if (err) return callback(err);
             callback(null, this.lastID);
         });
@@ -672,12 +738,72 @@ export function addInventoryItem(item, callback) {
 }
 
 export function updateInventoryItem(item, callback) {
-    const { item_id, id, name, price, category, type } = item;
+    const { item_id, id, name, price, category, type, stock_qty, is_active, created_by, createdBy } = item || {};
     const targetId = item_id || id;
-    const sql = 'UPDATE inventory SET name=?, price=?, category=?, type=? WHERE item_id=?';
-    db.run(sql, [name, Number(price), category, type, targetId], function (err) {
+    const activeInt = is_active === undefined ? null : (is_active ? 1 : 0);
+    const stockVal = stock_qty !== undefined && stock_qty !== null ? Number(stock_qty) : null;
+    const staffName = created_by || createdBy || null;
+    const sql = `
+        UPDATE inventory
+        SET name=?, price=?, category=?, type=?,
+            stock_qty = COALESCE(?, stock_qty),
+            is_active = COALESCE(?, is_active),
+            created_by = COALESCE(?, created_by),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE item_id=?
+    `;
+    db.run(sql, [name, Number(price), category, type, stockVal, activeInt, staffName, targetId], function (err) {
         if (err) return callback(err);
         callback(null, this.changes);
+    });
+}
+
+export function toggleInventoryActive(itemId, isActive, callback) {
+    const numericId = Number(itemId);
+    const activeInt = isActive ? 1 : 0;
+    if (!numericId || isNaN(numericId)) return callback(null, 0);
+    db.run(
+        'UPDATE inventory SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE item_id = ?',
+        [activeInt, numericId],
+        function (err) {
+            if (err) return callback(err);
+            callback(null, this.changes);
+        }
+    );
+}
+
+export function cacheInventoryFromCloud(restaurantId, items = [], callback) {
+    if (!Array.isArray(items)) return callback && callback(null, 0);
+    db.serialize(() => {
+        db.run('BEGIN TRANSACTION');
+        const stmt = db.prepare(`
+            INSERT OR REPLACE INTO inventory (item_id, name, price, category, type, restaurant_id, stock_qty, is_active, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        `);
+        items.forEach(item => {
+            const numId = Number(item.item_id || item.id);
+            if (!numId || isNaN(numId)) return;
+            stmt.run([
+                numId,
+                item.name || 'Item',
+                Number(item.price || 0),
+                item.category || 'General',
+                item.type || 'veg',
+                restaurantId || item.restaurant_id || null,
+                item.stock_qty !== undefined && item.stock_qty !== null ? Number(item.stock_qty) : 100,
+                item.is_active === false || item.is_active === 0 ? 0 : 1
+            ]);
+        });
+        stmt.finalize((err) => {
+            if (err) {
+                db.run('ROLLBACK');
+                return callback && callback(err);
+            }
+            db.run('COMMIT', (cErr) => {
+                if (cErr) return callback && callback(cErr);
+                callback && callback(null, items.length);
+            });
+        });
     });
 }
 
@@ -1363,12 +1489,14 @@ export function closeTicket(ticketId, paymentArg, callback) {
                 sgst_rate = COALESCE(?, sgst_rate),
                 round_off = COALESCE(?, round_off),
                 discount = COALESCE(?, discount),
-                service_charge = COALESCE(?, service_charge)
+                service_charge = COALESCE(?, service_charge),
+                created_by = COALESCE(?, created_by),
+                cloud_synced = 0
             WHERE ticket_id = ?
         `
         : `
             UPDATE tickets
-            SET status = 'paid', payment_method = ?, total_paid = grand_total
+            SET status = 'paid', payment_method = ?, total_paid = grand_total, cloud_synced = 0
             WHERE ticket_id = ?
         `;
 
@@ -1384,6 +1512,7 @@ export function closeTicket(ticketId, paymentArg, callback) {
             totalsPatch.roundOff ?? null,
             totalsPatch.discount ?? null,
             totalsPatch.serviceCharge ?? null,
+            totalsPatch.createdBy || totalsPatch.created_by || null,
             ticketId
         ]
         : [payMethod, ticketId];
@@ -1394,6 +1523,71 @@ export function closeTicket(ticketId, paymentArg, callback) {
             cb(null, { success: true, ticketId, changes: this.changes });
         }
     });
+}
+
+export function getPendingCloudSyncTickets(callback) {
+    const sql = `
+        SELECT ticket_id, restaurant_id, order_type, table_number, subtotal, tax, grand_total,
+               payment_method, status, total_paid, captain, created_by, created_at
+        FROM tickets
+        WHERE status = 'paid' AND COALESCE(cloud_synced, 0) = 0
+        ORDER BY ticket_id ASC
+        LIMIT 100
+    `;
+    db.all(sql, [], (err, tickets) => {
+        if (err) return callback(err);
+        if (!tickets || tickets.length === 0) return callback(null, []);
+
+        const ids = tickets.map(t => t.ticket_id);
+        const itemsSql = `
+            SELECT ticket_id, item_id, item_name, category, quantity, price_at_time, kot_printed
+            FROM ticket_items
+            WHERE ticket_id IN (${ids.map(() => '?').join(',')})
+        `;
+        db.all(itemsSql, ids, (err2, items) => {
+            if (err2) return callback(err2);
+            const itemsMap = {};
+            (items || []).forEach(it => {
+                if (!itemsMap[it.ticket_id]) itemsMap[it.ticket_id] = [];
+                itemsMap[it.ticket_id].push(it);
+            });
+            callback(null, tickets.map(t => ({ ...t, items: itemsMap[t.ticket_id] || [] })));
+        });
+    });
+}
+
+export function markTicketsCloudSynced(ticketIds = [], callback) {
+    if (!Array.isArray(ticketIds) || ticketIds.length === 0) {
+        return callback && callback(null, { success: true, updated: 0 });
+    }
+    const nowIso = new Date().toISOString();
+    const placeholders = ticketIds.map(() => '?').join(',');
+    db.run(
+        `UPDATE tickets SET cloud_synced = 1, synced_at = ? WHERE ticket_id IN (${placeholders})`,
+        [nowIso, ...ticketIds],
+        function (err) {
+            if (err) return callback && callback(err);
+            saveSetting('last_sync_time', nowIso, () => {
+                callback && callback(null, { success: true, updated: this.changes, lastSyncTime: nowIso });
+            });
+        }
+    );
+}
+
+export function getCloudSyncStatus(callback) {
+    db.get(
+        "SELECT COUNT(*) AS pendingCount FROM tickets WHERE status = 'paid' AND COALESCE(cloud_synced, 0) = 0",
+        [],
+        (err, row) => {
+            if (err) return callback(err);
+            getSetting('last_sync_time', (sErr, lastSyncTime) => {
+                callback(null, {
+                    pendingCount: Number(row?.pendingCount || 0),
+                    lastSyncTime: !sErr ? lastSyncTime : null
+                });
+            });
+        }
+    );
 }
 
 /**

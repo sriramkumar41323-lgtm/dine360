@@ -23,6 +23,11 @@ import {
     addInventoryItem,
     updateInventoryItem,
     deleteInventoryItem,
+    toggleInventoryActive,
+    cacheInventoryFromCloud,
+    getPendingCloudSyncTickets,
+    markTicketsCloudSynced,
+    getCloudSyncStatus,
     authenticateUser,
     getAuthStatus,
     setupInitialPins,
@@ -47,7 +52,9 @@ import {
 import { printKOT } from './printer.js';
 import {
     registerRestaurantInCloud,
+    setCloudAuthSession,
     syncTicketToCloud,
+    syncPendingTicketsQueue,
     syncInventoryItemToCloud,
     syncAllInventoryToCloud,
     syncSubscriptionPaymentToCloud
@@ -189,6 +196,60 @@ function createWindow() {
     initializeUpdater(mainWindow);
 }
 
+let syncQueueRunning = false;
+
+async function runBackgroundCloudSync() {
+    if (syncQueueRunning) return { success: true, skipped: true };
+    syncQueueRunning = true;
+    try {
+        const restaurantId = await new Promise((resolve) => {
+            getSetting('restaurant_id', (err, val) => resolve(!err ? val : null));
+        });
+        if (!restaurantId) return { success: true, synced: 0 };
+
+        const pendingTickets = await new Promise((resolve) => {
+            getPendingCloudSyncTickets((err, rows) => resolve(!err ? (rows || []) : []));
+        });
+        if (!pendingTickets.length) return { success: true, synced: 0 };
+
+        const { syncedIds } = await syncPendingTicketsQueue(restaurantId, pendingTickets);
+        if (syncedIds.length > 0) {
+            await new Promise((resolve) => markTicketsCloudSynced(syncedIds, () => resolve()));
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                getCloudSyncStatus((err, status) => {
+                    if (!err) mainWindow.webContents.send('sync-status-updated', status);
+                });
+            }
+        }
+        return { success: true, synced: syncedIds.length };
+    } catch (err) {
+        console.warn('[Background Sync] Deferred:', err?.message || err);
+        return { success: false, error: err?.message || 'Sync error' };
+    } finally {
+        syncQueueRunning = false;
+    }
+}
+
+// Restore Supabase auth session on boot & schedule background queue retry every 20s
+setTimeout(() => {
+    getSetting('supabase_auth_session', (err, raw) => {
+        if (!err && raw) {
+            try {
+                const parsed = JSON.parse(raw);
+                setCloudAuthSession(parsed).then(() => runBackgroundCloudSync());
+            } catch {
+                runBackgroundCloudSync();
+            }
+        } else {
+            runBackgroundCloudSync();
+        }
+    });
+}, 4000);
+
+setInterval(() => {
+    runBackgroundCloudSync();
+}, 20000);
+
 // IPC Listener to save tickets to SQLite database
 ipcMain.on('save-ticket', (event, orderData) => {
     console.log('IPC received save-ticket request:', orderData);
@@ -206,13 +267,9 @@ ipcMain.on('save-ticket', (event, orderData) => {
                 ticketId: ticketId
             });
 
-            // Asynchronously sync ticket to Supabase Cloud in background unless caller already synced
-            if (!orderData?.skipCloudSync) {
-                getSetting('restaurant_id', (rErr, restaurantId) => {
-                    if (!rErr && restaurantId) {
-                        syncTicketToCloud(restaurantId, orderData, ticketId).catch(console.warn);
-                    }
-                });
+            // Trigger offline-first background cloud sync when ticket is paid
+            if ((orderData?.status || 'paid') === 'paid' && !orderData?.skipCloudSync) {
+                runBackgroundCloudSync();
             }
         }
     });
@@ -791,8 +848,59 @@ ipcMain.handle('close-ticket', async (event, ticketId, paymentMethod) => {
                 resolve({ success: false, error: err.message || 'Database error' });
             } else {
                 console.log(`Ticket #${ticketId} closed/paid successfully.`);
+                runBackgroundCloudSync();
                 resolve({ success: true, ticketId });
             }
+        });
+    });
+});
+
+// 8h. Offline-First Sync Status, Trigger Sync, Auth Session & Inventory Availability IPCs
+ipcMain.handle('get-sync-status', async () => {
+    return new Promise((resolve) => {
+        getCloudSyncStatus((err, status) => {
+            if (err) resolve({ success: false, pendingCount: 0, lastSyncTime: null });
+            else resolve({ success: true, ...status });
+        });
+    });
+});
+
+ipcMain.handle('trigger-cloud-sync', async () => {
+    const res = await runBackgroundCloudSync();
+    return await new Promise((resolve) => {
+        getCloudSyncStatus((err, status) => {
+            resolve({ ...res, ...(!err ? status : {}) });
+        });
+    });
+});
+
+ipcMain.handle('set-supabase-session', async (event, session) => {
+    if (session?.access_token && session?.refresh_token) {
+        saveSetting('supabase_auth_session', JSON.stringify({
+            access_token: session.access_token,
+            refresh_token: session.refresh_token
+        }), () => { });
+        const applied = await setCloudAuthSession(session);
+        if (applied) runBackgroundCloudSync();
+        return { success: applied };
+    }
+    return { success: false };
+});
+
+ipcMain.handle('cache-cloud-inventory', async (event, { restaurantId, items }) => {
+    return new Promise((resolve) => {
+        cacheInventoryFromCloud(restaurantId, items, (err, count) => {
+            if (err) resolve({ success: false, error: err.message });
+            else resolve({ success: true, count });
+        });
+    });
+});
+
+ipcMain.handle('toggle-inventory-active', async (event, { itemId, isActive }) => {
+    return new Promise((resolve) => {
+        toggleInventoryActive(itemId, isActive, (err, changes) => {
+            if (err) resolve({ success: false, error: err.message });
+            else resolve({ success: true, changes });
         });
     });
 });

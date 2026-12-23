@@ -106,14 +106,23 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                 setReservations(resvRes.data);
             }
 
-            const cloudCount = typeof cloudTodayRes?.count === 'number' ? cloudTodayRes.count : null;
-            const diff = (localTodayOrdersCount !== null && cloudCount !== null && localTodayOrdersCount > cloudCount)
-                ? (localTodayOrdersCount - cloudCount)
-                : 0;
+            let pendingCount = 0;
+            if (ipcRenderer?.invoke) {
+                const syncRes = await ipcRenderer.invoke('get-sync-status').catch(() => null);
+                if (syncRes && typeof syncRes.pendingCount === 'number') pendingCount = syncRes.pendingCount;
+            } else if (window.electronAPI?.getSyncStatus) {
+                const syncRes = await window.electronAPI.getSyncStatus().catch(() => null);
+                if (syncRes && typeof syncRes.pendingCount === 'number') pendingCount = syncRes.pendingCount;
+            } else {
+                const cloudCount = typeof cloudTodayRes?.count === 'number' ? cloudTodayRes.count : null;
+                pendingCount = (localTodayOrdersCount !== null && cloudCount !== null && localTodayOrdersCount > cloudCount)
+                    ? (localTodayOrdersCount - cloudCount)
+                    : 0;
+            }
 
             setSyncState({
-                status: diff > 0 ? 'pending' : 'synced',
-                pendingCount: diff,
+                status: pendingCount > 0 ? 'pending' : 'synced',
+                pendingCount,
                 lastChecked: new Date().toISOString()
             });
         } catch (err) {

@@ -96,6 +96,13 @@ export default function App() {
         setIsHardwareValid(true);
         setIsRegistered(true);
         // Never auto-login as manager on app start; require staff PIN entry
+        try {
+          const { data: { session } } = await supabase.auth.getSession();
+          if (session?.access_token && session?.refresh_token) {
+            if (ipcRenderer?.invoke) await ipcRenderer.invoke('set-supabase-session', session);
+            else if (window.electronAPI?.setSupabaseSession) await window.electronAPI.setSupabaseSession(session);
+          }
+        } catch { }
       } else {
         setIsHardwareValid(true);
         setIsRegistered(false);

@@ -9,6 +9,7 @@ export default function Registration({ onRegistered, onNavigate }) {
     // Register Form State
     const [restaurantName, setRestaurantName] = useState('');
     const [ownerName, setOwnerName] = useState('');
+    const [ownerEmail, setOwnerEmail] = useState('');
     const [phone, setPhone] = useState('');
     const [branch, setBranch] = useState('Main Branch');
     const [location, setLocation] = useState('');
@@ -16,7 +17,7 @@ export default function Registration({ onRegistered, onNavigate }) {
     const [confirmPassword, setConfirmPassword] = useState('');
 
     // Login Form State
-    const [loginIdentifier, setLoginIdentifier] = useState(''); // Restaurant ID or Phone
+    const [loginIdentifier, setLoginIdentifier] = useState(''); // Email, Restaurant ID or Phone
     const [loginPassword, setLoginPassword] = useState('');
 
     // UI Status
@@ -32,14 +33,44 @@ export default function Registration({ onRegistered, onNavigate }) {
         if (!ownerName.trim()) return setErrorMsg('Owner name is required.');
         if (!phone.trim() || phone.length < 10) return setErrorMsg('Please enter a valid 10-digit phone number.');
         if (!location.trim()) return setErrorMsg('Location / City is required.');
-        if (!password || password.length < 4) return setErrorMsg('Password must be at least 4 characters.');
+        if (ownerEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail.trim())) {
+            return setErrorMsg('Please enter a valid Owner Email address.');
+        }
+        if (!password || password.length < (ownerEmail.trim() ? 6 : 4)) {
+            return setErrorMsg(ownerEmail.trim() ? 'Password must be at least 6 characters for cloud account.' : 'Password must be at least 4 characters.');
+        }
         if (password !== confirmPassword) return setErrorMsg('Passwords do not match.');
 
         setIsLoading(true);
 
+        // Optional / Recommended Supabase Auth sign-up for owner-scoped RLS
+        let authOwnerId = null;
+        if (ownerEmail.trim() && navigator.onLine) {
+            try {
+                const { data: authData, error: authErr } = await supabase.auth.signUp({
+                    email: ownerEmail.trim(),
+                    password
+                });
+                if (authErr && !/already registered/i.test(authErr.message)) {
+                    console.warn('Supabase Auth signUp warning:', authErr.message);
+                } else {
+                    authOwnerId = authData?.user?.id || null;
+                    const session = authData?.session;
+                    if (session) {
+                        if (ipcRenderer?.invoke) await ipcRenderer.invoke('set-supabase-session', session);
+                        else if (window.electronAPI?.setSupabaseSession) await window.electronAPI.setSupabaseSession(session);
+                    }
+                }
+            } catch (authEx) {
+                console.warn('Supabase Auth signUp deferred (offline fallback):', authEx);
+            }
+        }
+
         const payload = {
             restaurant_name: restaurantName.trim(),
             owner_name: ownerName.trim(),
+            owner_email: ownerEmail.trim() || null,
+            owner_id: authOwnerId,
             phone: phone.trim(),
             branch: branch.trim() || 'Main Branch',
             location: location.trim(),
@@ -124,37 +155,69 @@ export default function Registration({ onRegistered, onNavigate }) {
         e.preventDefault();
         setErrorMsg('');
 
-        if (!loginIdentifier.trim()) return setErrorMsg('Please enter your Restaurant ID or Phone number.');
+        if (!loginIdentifier.trim()) return setErrorMsg('Please enter your Owner Email, Restaurant ID, or Phone number.');
         if (!loginPassword) return setErrorMsg('Please enter your password.');
 
         setIsLoading(true);
 
-        const isPhone = /^\d+$/.test(loginIdentifier.trim());
+        const identifier = loginIdentifier.trim();
+        const isEmail = identifier.includes('@');
+        const isPhone = /^\d+$/.test(identifier);
         const payload = {
-            restaurant_id: isPhone ? '' : loginIdentifier.trim(),
-            phone: isPhone ? loginIdentifier.trim() : '',
+            restaurant_id: (isPhone || isEmail) ? '' : identifier,
+            phone: isPhone ? identifier : '',
             password: loginPassword
         };
 
         try {
-            // Query Supabase first so existing restaurants can log in on any terminal/browser
+            // 1. If Owner Email is entered and online, authenticate via Supabase Auth (owner-scoped RLS)
             let cloudRecord = null;
-            try {
-                const identifier = loginIdentifier.trim();
-                const { data: rows } = await supabase
-                    .from('restaurants')
-                    .select('*')
-                    .or(isPhone ? `phone.eq.${identifier}` : `restaurant_id.eq.${identifier}`)
-                    .limit(1);
-
-                if (rows && rows.length > 0) {
-                    cloudRecord = rows[0];
+            let authVerified = false;
+            if (isEmail && navigator.onLine) {
+                const { data: authRes, error: authErr } = await supabase.auth.signInWithPassword({
+                    email: identifier,
+                    password: loginPassword
+                });
+                if (authErr) {
+                    setErrorMsg(authErr.message || 'Invalid email or password.');
+                    setIsLoading(false);
+                    return;
                 }
-            } catch (sbErr) {
-                console.warn('Cloud login lookup skipped (offline fallback):', sbErr);
+                authVerified = true;
+                if (authRes?.session) {
+                    if (ipcRenderer?.invoke) await ipcRenderer.invoke('set-supabase-session', authRes.session);
+                    else if (window.electronAPI?.setSupabaseSession) await window.electronAPI.setSupabaseSession(authRes.session);
+                }
+                if (authRes?.user?.id) {
+                    const { data: ownedRows } = await supabase
+                        .from('restaurants')
+                        .select('*')
+                        .eq('owner_id', authRes.user.id)
+                        .limit(1);
+                    if (ownedRows && ownedRows.length > 0) {
+                        cloudRecord = ownedRows[0];
+                    }
+                }
             }
 
-            if (cloudRecord) {
+            // 2. Query Supabase by Restaurant ID / Phone if not already loaded via Email Auth
+            if (!cloudRecord) {
+                try {
+                    const { data: rows } = await supabase
+                        .from('restaurants')
+                        .select('*')
+                        .or(isPhone ? `phone.eq.${identifier}` : isEmail ? `owner_email.eq.${identifier}` : `restaurant_id.eq.${identifier}`)
+                        .limit(1);
+
+                    if (rows && rows.length > 0) {
+                        cloudRecord = rows[0];
+                    }
+                } catch (sbErr) {
+                    console.warn('Cloud login lookup skipped (offline fallback):', sbErr);
+                }
+            }
+
+            if (cloudRecord && !authVerified) {
                 // Verify password against SHA-256 hash or plain text fallback
                 const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(loginPassword)));
                 const shaHex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -479,7 +542,20 @@ export default function Registration({ onRegistered, onNavigate }) {
                                         />
                                     </div>
 
-                                    <div className="md:col-span-2">
+                                    <div>
+                                        <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
+                                            Owner Email (Cloud Auth)
+                                        </label>
+                                        <input
+                                            type="email"
+                                            value={ownerEmail}
+                                            onChange={(e) => setOwnerEmail(e.target.value)}
+                                            placeholder="owner@restaurant.com"
+                                            className="w-full px-3.5 py-2.5 bg-slate-800/80 border border-slate-700 rounded-xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition-all"
+                                        />
+                                    </div>
+
+                                    <div>
                                         <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
                                             Location / City / Address <span className="text-rose-400">*</span>
                                         </label>
@@ -543,13 +619,13 @@ export default function Registration({ onRegistered, onNavigate }) {
                             <form onSubmit={handleLogin} className="space-y-5 max-w-md mx-auto py-4">
                                 <div>
                                     <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5">
-                                        Restaurant ID or Phone Number
+                                        Owner Email, Restaurant ID, or Phone
                                     </label>
                                     <input
                                         type="text"
                                         value={loginIdentifier}
                                         onChange={(e) => setLoginIdentifier(e.target.value)}
-                                        placeholder="e.g. D360-HYD-8421 or 9876543210"
+                                        placeholder="e.g. owner@restaurant.com or D360-HYD-8421"
                                         className="w-full px-4 py-3 bg-slate-800/80 border border-slate-700 rounded-xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition-all font-mono"
                                         required
                                     />

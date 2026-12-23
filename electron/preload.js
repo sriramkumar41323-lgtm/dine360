@@ -72,6 +72,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     updateOpenTicket: (ticketId, updatedData) => ipcRenderer.invoke('update-open-ticket', ticketId, updatedData),
     closeTicket: (ticketId, paymentMethod) => ipcRenderer.invoke('close-ticket', ticketId, paymentMethod),
     openCashDrawer: () => ipcRenderer.invoke('open-cash-drawer'),
+    getSyncStatus: () => ipcRenderer.invoke('get-sync-status'),
+    triggerCloudSync: () => ipcRenderer.invoke('trigger-cloud-sync'),
+    setSupabaseSession: (session) => ipcRenderer.invoke('set-supabase-session', session),
+    cacheCloudInventory: (payload) => ipcRenderer.invoke('cache-cloud-inventory', payload),
+    toggleInventoryActive: (payload) => ipcRenderer.invoke('toggle-inventory-active', payload),
+    onSyncStatusUpdated: (callback) => {
+        const handler = (event, status) => callback(status);
+        ipcRenderer.on('sync-status-updated', handler);
+        return () => ipcRenderer.removeListener('sync-status-updated', handler);
+    },
     getSetting: (key) => ipcRenderer.invoke('get-setting', key),
     registerRestaurant: (data) => ipcRenderer.invoke('register-restaurant', data),
     loginRestaurant: (data) => ipcRenderer.invoke('login-restaurant', data),

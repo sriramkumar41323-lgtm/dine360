@@ -26,6 +26,7 @@ export default function Cart({
     onBrowseMenu,
     deliveryPreOrders = [],
     onPackPreOrder,
+    onUpdatePreOrderStatus,
     onSettlePreOrder,
     taxSettings = null
 }) {
@@ -310,15 +311,28 @@ export default function Cart({
                                         <div className="flex items-start justify-between gap-2">
                                             <div className="min-w-0">
                                                 <div className="flex items-center gap-1.5 flex-wrap">
+                                                    {order.pickup_code && (
+                                                        <span className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 font-mono text-[10px] font-black">
+                                                            {order.pickup_code}
+                                                        </span>
+                                                    )}
                                                     <span className="text-xs font-black text-gray-900 truncate">
                                                         {order.customer_name || order.table_name || 'Takeaway Customer'}
                                                     </span>
                                                     <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
-                                                        order.isKotPrinted
+                                                        order.status === 'Ready'
                                                             ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                                            : 'bg-orange-100 text-orange-900 border border-orange-300 animate-pulse'
+                                                            : order.isKotPrinted || order.status === 'Preparing' || order.status === 'Accepted'
+                                                                ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                                                                : 'bg-orange-100 text-orange-900 border border-orange-300 animate-pulse'
                                                     }`}>
-                                                        {order.isKotPrinted ? '📦 Packing Ready' : '⏳ New — Pack Now'}
+                                                        {order.status === 'Ready'
+                                                            ? '✅ Ready for Pickup'
+                                                            : order.isKotPrinted || order.status === 'Preparing'
+                                                                ? '🍳 Preparing'
+                                                                : order.status === 'Accepted' || order.status === 'Confirmed'
+                                                                    ? '👍 Accepted'
+                                                                    : '⏳ Placed — New'}
                                                     </span>
                                                 </div>
                                                 <p className="text-[11px] text-gray-600 mt-0.5">
@@ -347,25 +361,36 @@ export default function Cart({
                                             ))}
                                         </div>
 
-                                        <div className="grid grid-cols-2 gap-2 pt-0.5">
+                                        <div className="grid grid-cols-3 gap-1.5 pt-0.5">
                                             <button
                                                 type="button"
                                                 onClick={() => onPackPreOrder && onPackPreOrder(order)}
                                                 disabled={order.isKotPrinted}
-                                                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                                                className={`py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
                                                     order.isKotPrinted
                                                         ? 'bg-emerald-100 text-emerald-700 cursor-default'
                                                         : 'bg-orange-500 hover:bg-orange-600 text-white shadow-xs'
                                                 }`}
                                             >
-                                                {order.isKotPrinted ? '✓ KOT / Packed' : '📦 Print KOT & Pack'}
+                                                {order.isKotPrinted ? '✓ KOT Sent' : '📦 Print KOT'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => onUpdatePreOrderStatus && onUpdatePreOrderStatus(order, order.status === 'Ready' ? 'Preparing' : 'Ready')}
+                                                className={`py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                                                    order.status === 'Ready'
+                                                        ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                                        : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
+                                                }`}
+                                            >
+                                                {order.status === 'Ready' ? '✅ Ready' : '🔔 Mark Ready'}
                                             </button>
                                             <button
                                                 type="button"
                                                 onClick={() => onSettlePreOrder && onSettlePreOrder(order)}
-                                                className="py-1.5 px-2 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1"
+                                                className="py-1.5 px-2 rounded-lg text-[10px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1"
                                             >
-                                                💳 Settle & Handover
+                                                💳 Picked Up
                                             </button>
                                         </div>
                                     </div>

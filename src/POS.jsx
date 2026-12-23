@@ -68,9 +68,16 @@ export default function POS({
     const [taxSettings, setTaxSettings] = useState(() => getTaxSettingsSync(effectiveRestaurantId));
     const [lastSyncTime, setLastSyncTime] = useState(null);
     const [lastErrorMsg, setLastErrorMsg] = useState('');
+    const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+    const [pendingSyncCount, setPendingSyncCount] = useState(0);
+    const [isManualSyncing, setIsManualSyncing] = useState(false);
 
     // Tables dynamically loaded from Supabase for effectiveRestaurantId
     const [tables, setTables] = useState([]);
+    const menuItemsRef = useRef([]);
+    useEffect(() => {
+        menuItemsRef.current = menuItems;
+    }, [menuItems]);
 
     const [orderType, setOrderType] = useState(initialDraft?.orderType || "Dine-In");
     const [selectedTable, setSelectedTable] = useState(initialDraft?.selectedTable || null);
@@ -272,9 +279,71 @@ export default function POS({
         }
     };
 
+    const refreshSyncStatus = useCallback(async () => {
+        try {
+            let res = null;
+            if (ipcRenderer?.invoke) res = await ipcRenderer.invoke('get-sync-status');
+            else if (window.electronAPI?.getSyncStatus) res = await window.electronAPI.getSyncStatus();
+            if (res && typeof res.pendingCount === 'number') {
+                setPendingSyncCount(res.pendingCount);
+                if (res.lastSyncTime) setLastSyncTime(res.lastSyncTime);
+            }
+        } catch { }
+    }, []);
+
+    const handleTriggerCloudSync = useCallback(async () => {
+        if (!navigator.onLine) return;
+        setIsManualSyncing(true);
+        try {
+            let res = null;
+            if (ipcRenderer?.invoke) res = await ipcRenderer.invoke('trigger-cloud-sync');
+            else if (window.electronAPI?.triggerCloudSync) res = await window.electronAPI.triggerCloudSync();
+            if (res && typeof res.pendingCount === 'number') {
+                setPendingSyncCount(res.pendingCount);
+                if (res.lastSyncTime) setLastSyncTime(res.lastSyncTime);
+            }
+        } catch (err) {
+            console.warn('Manual/auto cloud sync warning:', err);
+        } finally {
+            setIsManualSyncing(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        refreshSyncStatus();
+        const onNetOnline = () => {
+            setIsOnline(true);
+            handleTriggerCloudSync();
+        };
+        const onNetOffline = () => setIsOnline(false);
+        window.addEventListener('online', onNetOnline);
+        window.addEventListener('offline', onNetOffline);
+
+        let unlistenSync = null;
+        if (ipcRenderer?.on) {
+            const h = (event, status) => {
+                if (status && typeof status.pendingCount === 'number') setPendingSyncCount(status.pendingCount);
+                if (status?.lastSyncTime) setLastSyncTime(status.lastSyncTime);
+            };
+            ipcRenderer.on('sync-status-updated', h);
+            unlistenSync = () => ipcRenderer.removeListener('sync-status-updated', h);
+        } else if (window.electronAPI?.onSyncStatusUpdated) {
+            unlistenSync = window.electronAPI.onSyncStatusUpdated((status) => {
+                if (status && typeof status.pendingCount === 'number') setPendingSyncCount(status.pendingCount);
+                if (status?.lastSyncTime) setLastSyncTime(status.lastSyncTime);
+            });
+        }
+
+        return () => {
+            window.removeEventListener('online', onNetOnline);
+            window.removeEventListener('offline', onNetOffline);
+            if (unlistenSync) unlistenSync();
+        };
+    }, [refreshSyncStatus, handleTriggerCloudSync]);
+
     // 100% Dynamic Supabase Inventory Fetcher (Scoped by restaurant_id) with Local SQLite Fallback
     const fetchInventoryFromCloud = useCallback(async () => {
-        if (effectiveRestaurantId) {
+        if (effectiveRestaurantId && navigator.onLine) {
             try {
                 const { data, error } = await supabase
                     .from('inventory')
@@ -288,11 +357,18 @@ export default function POS({
                         ...i,
                         id: i.item_id || i.id,
                         item_id: i.item_id || i.id,
-                        price: Number(i.price) || 0
+                        price: Number(i.price) || 0,
+                        is_active: true
                     }));
                     if (mapped.length > 0) {
                         setMenuItems(mapped);
                         setIsMenuLoading(false);
+                        // Cache active menu items in SQLite so offline billing works seamlessly
+                        if (ipcRenderer?.invoke) {
+                            ipcRenderer.invoke('cache-cloud-inventory', { restaurantId: effectiveRestaurantId, items: mapped }).catch(() => { });
+                        } else if (window.electronAPI?.cacheCloudInventory) {
+                            window.electronAPI.cacheCloudInventory({ restaurantId: effectiveRestaurantId, items: mapped }).catch(() => { });
+                        }
                         return;
                     }
                     // Cloud menu is empty: fall through to the local SQLite menu below.
@@ -302,11 +378,16 @@ export default function POS({
             }
         }
 
-        // Offline fallback to local Electron SQLite
+        // Offline fallback to local Electron SQLite (filter active items only)
+        const filterActiveLocal = (rows = []) =>
+            rows
+                .filter(i => i.is_active !== false && i.is_active !== 0)
+                .map(i => ({ ...i, id: i.item_id || i.id, item_id: i.item_id || i.id, price: Number(i.price) || 0 }));
+
         if (ipcRenderer) {
             ipcRenderer.once('get-inventory-response', (event, response) => {
                 if (response && response.success) {
-                    setMenuItems((response.items || []).map(i => ({ ...i, id: i.item_id || i.id })));
+                    setMenuItems(filterActiveLocal(response.items || []));
                 }
                 setIsMenuLoading(false);
             });
@@ -315,7 +396,7 @@ export default function POS({
             const cleanup = window.electronAPI.onGetInventoryResponse((res) => {
                 if (cleanup) cleanup();
                 if (res && res.success) {
-                    setMenuItems((res.items || []).map(i => ({ ...i, id: i.item_id || i.id })));
+                    setMenuItems(filterActiveLocal(res.items || []));
                 }
                 setIsMenuLoading(false);
             });
@@ -357,6 +438,22 @@ export default function POS({
     // Scoped Realtime & Polling Sync between Supabase restaurant_orders and POS Table Carts
     const syncTablesAndOrders = useCallback(async () => {
         if (!effectiveRestaurantId) return;
+        const tableCacheKey = `dine360_tables_cache_${effectiveRestaurantId}`;
+
+        // Offline resilience: restore cached table layout so billing continues uninterrupted
+        if (!navigator.onLine) {
+            try {
+                const cachedRaw = localStorage.getItem(tableCacheKey);
+                if (cachedRaw) {
+                    const cached = JSON.parse(cachedRaw);
+                    if (Array.isArray(cached) && cached.length > 0) {
+                        setTables(prev => prev.length > 0 ? prev : cached);
+                    }
+                }
+            } catch { }
+            return;
+        }
+
         try {
             // 1. Fetch tables definition strictly for this restaurant
             const { data: dbTables, error: tErr } = await supabase
@@ -373,7 +470,7 @@ export default function POS({
                 .from('restaurant_orders')
                 .select('*')
                 .eq('restaurant_id', effectiveRestaurantId)
-                .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed'])
+                .in('status', ['Pending', 'pending', 'Placed', 'Accepted', 'Confirmed', 'Preparing', 'Ready', 'KOT_Printed', 'kot_printed'])
                 .order('created_at', { ascending: true });
 
             if (oErr) console.warn('Error fetching pending orders:', oErr);
@@ -381,6 +478,22 @@ export default function POS({
             const activeTables = [...(dbTables || [])].sort((a, b) =>
                 (a.table_name || '').localeCompare(b.table_name || '', undefined, { numeric: true })
             );
+
+            // Helper: verify incoming QR/Website order prices against local/cloud POS inventory (never trust client phone total blindly)
+            const invList = menuItemsRef.current || [];
+            const resolveVerifiedItem = (item) => {
+                const matchedInv = invList.find(m =>
+                    (item.item_id && String(m.item_id) === String(item.item_id)) ||
+                    (item.id && String(m.id) === String(item.id)) ||
+                    (item.name && String(m.name || '').trim().toLowerCase() === String(item.name || '').trim().toLowerCase())
+                );
+                const verifiedPrice = matchedInv ? Number(matchedInv.price) : Number(item.price || 0);
+                return {
+                    price: verifiedPrice,
+                    name: matchedInv?.name || item.name || 'Item',
+                    category: matchedInv?.category || item.category || 'General'
+                };
+            };
 
             // 3. Map orders to tables (Dine-In) and deliveryPreOrders (Takeaway / Delivery pre-orders)
             const newTableCarts = {};
@@ -396,18 +509,21 @@ export default function POS({
                 }
 
                 const oType = String(order.order_type || 'Dine-In').trim().toLowerCase();
-                const isPreOrder = oType === 'takeaway' || oType === 'delivery' || !order.table_id;
+                const isPreOrder = oType === 'takeaway' || oType === 'website' || oType === 'delivery' || !order.table_id;
 
                 if (isPreOrder) {
-                    const parsedItems = (rawItems || []).map((item, idx) => ({
-                        id: item.id || item.item_id || `${order.id}_${idx + 1}`,
-                        item_id: item.item_id || item.id,
-                        name: item.name || 'Item',
-                        price: Number(item.price) || 0,
-                        qty: Number(item.qty || item.quantity || 1),
-                        category: item.category || 'General',
-                        kot_printed: Number(item.kot_printed) === 1 ? 1 : 0
-                    }));
+                    const parsedItems = (rawItems || []).map((item, idx) => {
+                        const verified = resolveVerifiedItem(item);
+                        return {
+                            id: item.id || item.item_id || `${order.id}_${idx + 1}`,
+                            item_id: item.item_id || item.id,
+                            name: verified.name,
+                            price: verified.price,
+                            qty: Number(item.qty || item.quantity || 1),
+                            category: verified.category,
+                            kot_printed: Number(item.kot_printed) === 1 ? 1 : 0
+                        };
+                    });
 
                     if (!acknowledgedOrdersRef.current.has(order.id)) {
                         acknowledgedOrdersRef.current.add(order.id);
@@ -417,17 +533,20 @@ export default function POS({
                     }
 
                     const allKotPrinted = parsedItems.length > 0 && parsedItems.every(i => i.kot_printed === 1);
+                    const verifiedTotal = calculateBillTotals(parsedItems, taxSettings).grandTotal;
+                    const fallbackCode = `TK-${String(order.id || '').replace(/-/g, '').slice(-4).toUpperCase() || '0000'}`;
                     newDeliveryPreOrders.push({
                         id: order.id,
+                        pickup_code: order.pickup_code || fallbackCode,
                         customer_name: order.customer_name || null,
                         customer_phone: order.customer_phone || null,
                         table_name: order.table_name || 'Takeaway Pre-Order',
                         order_type: order.order_type || 'Takeaway',
                         items: parsedItems,
-                        total_amount: Math.round(Number(order.total_amount) || parsedItems.reduce((s, i) => s + (i.price * i.qty), 0)),
-                        status: order.status || 'Pending',
+                        total_amount: verifiedTotal || Math.round(Number(order.total_amount) || 0),
+                        status: order.status || 'Placed',
                         created_at: order.created_at,
-                        isKotPrinted: allKotPrinted
+                        isKotPrinted: allKotPrinted || order.status === 'Preparing' || order.status === 'Ready'
                     });
                     return;
                 }
@@ -457,8 +576,9 @@ export default function POS({
                 qrSyncedTablesRef.current.add(String(tId));
 
                 (rawItems || []).forEach((item, idx) => {
-                    const name = item.name || 'Item';
-                    const price = Number(item.price) || 0;
+                    const verified = resolveVerifiedItem(item);
+                    const name = verified.name;
+                    const price = verified.price;
                     const qty = Number(item.qty || item.quantity || 1);
                     const isItemKotPrinted = (Number(item.kot_printed) === 1 || isTableAlreadySentKOT) ? 1 : 0;
 
@@ -468,15 +588,17 @@ export default function POS({
                     } else {
                         newTableCarts[tId].push({
                             id: item.id || item.item_id || `${tId}_${idx + 1}`,
+                            item_id: item.item_id || item.id,
                             name,
                             price,
                             qty,
+                            category: verified.category,
                             kot_printed: isItemKotPrinted
                         });
                     }
                 });
 
-                const bill = Math.round(Number(order.total_amount) || calculateBillTotals(newTableCarts[tId], taxSettings).grandTotal);
+                const bill = Math.round(calculateBillTotals(newTableCarts[tId], taxSettings).grandTotal);
                 tableBills[tId] = (tableBills[tId] || 0) + bill;
                 if (order.status === 'bill_printed') {
                     newTableLocks[tId] = true;
@@ -501,6 +623,11 @@ export default function POS({
                 };
             });
             setTables(formattedTables);
+            try {
+                if (formattedTables.length > 0) {
+                    localStorage.setItem(tableCacheKey, JSON.stringify(formattedTables));
+                }
+            } catch { }
 
             // 5. Merge QR carts & clear tables whose QR orders were completed
             setTableCarts(prev => {
@@ -881,9 +1008,10 @@ export default function POS({
         }
 
         if (effectiveRestaurantId) {
-            const { error } = await supabase
+            let { error } = await supabase
                 .from('restaurant_orders')
                 .update({
+                    status: 'Preparing',
                     items: updatedItems,
                     updated_at: new Date().toISOString()
                 })
@@ -895,12 +1023,37 @@ export default function POS({
             }
         }
 
-        setDeliveryPreOrders(prev => prev.map(o => o.id === preOrder.id ? { ...o, items: updatedItems, isKotPrinted: true } : o));
+        setDeliveryPreOrders(prev => prev.map(o => o.id === preOrder.id ? { ...o, status: 'Preparing', items: updatedItems, isKotPrinted: true } : o));
         if (activeDeliveryOrderId === preOrder.id) {
             setQuickCart(updatedItems);
         }
-        setPrintStatus(`📦 ${customerLabel} KOT printed & marked Ready / Packing!`);
+        setPrintStatus(`📦 ${customerLabel} KOT printed & marked Preparing!`);
         setTimeout(() => setPrintStatus(null), 4000);
+    };
+
+    // Update Takeaway Pre-Order status progression (Placed -> Accepted -> Preparing -> Ready)
+    const handleUpdatePreOrderStatus = async (preOrder, nextStatus) => {
+        if (!preOrder) return;
+        setDeliveryPreOrders(prev => prev.map(o => o.id === preOrder.id ? { ...o, status: nextStatus } : o));
+        if (effectiveRestaurantId) {
+            const { error } = await supabase
+                .from('restaurant_orders')
+                .update({ status: nextStatus, updated_at: new Date().toISOString() })
+                .eq('restaurant_id', effectiveRestaurantId)
+                .eq('id', preOrder.id);
+
+            if (error && error.code === '23514') {
+                // Legacy CHECK constraint fallback if step6-architecture-security.sql hasn't been run yet
+                const fallbackStatus = nextStatus === 'Accepted' ? 'Confirmed' : 'Preparing';
+                await supabase
+                    .from('restaurant_orders')
+                    .update({ status: fallbackStatus, updated_at: new Date().toISOString() })
+                    .eq('restaurant_id', effectiveRestaurantId)
+                    .eq('id', preOrder.id);
+            }
+        }
+        setPrintStatus(`🔔 ${preOrder.pickup_code || preOrder.customer_name || 'Pre-Order'} marked ${nextStatus}!`);
+        setTimeout(() => setPrintStatus(null), 3000);
     };
 
     // Load & Open Settle Modal for a Website Takeaway Pre-Order
@@ -1195,7 +1348,10 @@ export default function POS({
             }
         }
 
-        // Close existing held ticket OR save direct-settled ticket in SQLite
+        // Close existing held ticket OR save direct-settled ticket in SQLite (local truth first!)
+        const isElectronHost = Boolean((ipcRenderer && ipcRenderer.send) || window.electronAPI?.saveTicket);
+        const staffCreator = currentUser?.name || currentUser?.user_id || 'Staff';
+
         if (ticketId) {
             try {
                 const closePayload = {
@@ -1208,7 +1364,9 @@ export default function POS({
                     sgstRate: gRate,
                     roundOff: rOff,
                     discount: discountAmt,
-                    serviceCharge: svc
+                    serviceCharge: svc,
+                    restaurantId: effectiveRestaurantId,
+                    createdBy: staffCreator
                 };
                 if (ipcRenderer && ipcRenderer.invoke) {
                     await ipcRenderer.invoke('close-ticket', ticketId, closePayload);
@@ -1220,6 +1378,8 @@ export default function POS({
             }
         } else {
             const directSavePayload = {
+                restaurantId: effectiveRestaurantId,
+                createdBy: staffCreator,
                 orderType: currentOrderType,
                 tableNumber: tableNumberStr,
                 subtotal: s,
@@ -1235,7 +1395,7 @@ export default function POS({
                 status: 'paid',
                 totalPaid: tot,
                 cartItems: items,
-                skipCloudSync: true
+                skipCloudSync: false
             };
             if (ipcRenderer && ipcRenderer.send) {
                 ipcRenderer.send('save-ticket', directSavePayload);
@@ -1252,8 +1412,9 @@ export default function POS({
             ? parseInt(String(ticketId).slice(6), 10)
             : (ticketId && ticketId < 10000 ? ticketId : fallbackDailyTicket.dailySeq);
 
-        // ── Write to Supabase sales_tickets + sales_ticket_items ──
-        if (effectiveRestaurantId) {
+        // In Electron mode, SQLite background sync queue uploads & tracks cloud_synced state reliably offline-to-online.
+        // Only run direct renderer Supabase upsert in browser-only fallback mode.
+        if (!isElectronHost && effectiveRestaurantId) {
             try {
                 const orderItems = items || [];
                 const bSub = Number(s) || 0;
@@ -1278,7 +1439,6 @@ export default function POS({
                 if (ticketErr) {
                     console.error('sales_tickets upsert error:', ticketErr);
                 } else {
-                    // Replace line items cleanly so upserting never duplicates items
                     await supabase
                         .from('sales_ticket_items')
                         .delete()
@@ -1305,6 +1465,10 @@ export default function POS({
             } catch (err) {
                 console.warn('Supabase sales_tickets write error:', err);
             }
+        }
+
+        if (isElectronHost) {
+            setTimeout(() => refreshSyncStatus(), 700);
         }
 
         // Print final settled receipt if autoPrintBill is enabled
@@ -1878,8 +2042,34 @@ export default function POS({
                         <div>
                             <h1 className="text-2xl font-black text-gray-900 tracking-tight leading-tight">{effectiveRestaurantName}</h1>
                             <div className="flex items-center gap-2 mt-0.5">
-                                <span className="flex h-2.5 w-2.5 bg-emerald-500 rounded-full animate-pulse"></span>
-                                <span className="text-xs font-bold text-emerald-600">System Online</span>
+                                {!isOnline ? (
+                                    <span
+                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"
+                                        title="Internet disconnected — billing saves safely to local SQLite and auto-syncs when online"
+                                    >
+                                        <span className="h-2 w-2 rounded-full bg-rose-500"></span>
+                                        Offline{pendingSyncCount > 0 ? ` (${pendingSyncCount} pending)` : ' (SQLite)'}
+                                    </span>
+                                ) : pendingSyncCount > 0 ? (
+                                    <button
+                                        type="button"
+                                        onClick={handleTriggerCloudSync}
+                                        disabled={isManualSyncing}
+                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 cursor-pointer"
+                                        title="Click to sync pending offline bills to cloud now"
+                                    >
+                                        <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse"></span>
+                                        {isManualSyncing ? 'Syncing...' : `Pending (${pendingSyncCount})`}
+                                    </button>
+                                ) : (
+                                    <span
+                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                        title={lastSyncTime ? `Last synced: ${new Date(lastSyncTime).toLocaleTimeString('en-IN')}` : 'Cloud synced'}
+                                    >
+                                        <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                                        Synced
+                                    </span>
+                                )}
                                 <span className="text-xs text-gray-400 font-semibold ml-1">| {currentTime}</span>
                             </div>
                         </div>
@@ -2082,6 +2272,7 @@ export default function POS({
                 onBrowseMenu={() => setView('menu')}
                 deliveryPreOrders={deliveryPreOrders}
                 onPackPreOrder={handlePackPreOrder}
+                onUpdatePreOrderStatus={handleUpdatePreOrderStatus}
                 onSettlePreOrder={handleSettlePreOrder}
                 taxSettings={taxSettings}
             />

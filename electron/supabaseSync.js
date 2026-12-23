@@ -19,6 +19,25 @@ export function isCloudConfigured() {
     return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && SUPABASE_URL !== 'https://xyzcompany.supabase.co');
 }
 
+export async function setCloudAuthSession(session) {
+    if (!isCloudConfigured() || !session?.access_token || !session?.refresh_token) return false;
+    try {
+        const client = getSupabaseClient();
+        const { error } = await client.auth.setSession({
+            access_token: session.access_token,
+            refresh_token: session.refresh_token
+        });
+        if (error) {
+            console.warn('[Supabase] Could not set auth session in main process:', error.message);
+            return false;
+        }
+        return true;
+    } catch (err) {
+        console.warn('[Supabase] setCloudAuthSession exception:', err.message);
+        return false;
+    }
+}
+
 import crypto from 'crypto';
 
 /**
@@ -39,6 +58,7 @@ export async function registerRestaurantInCloud(restaurantData) {
             .from('restaurants')
             .upsert({
                 restaurant_id: restaurantData.restaurant_id,
+                owner_id: restaurantData.owner_id || null,
                 name: restaurantData.restaurant_name || restaurantData.name,
                 phone: restaurantData.phone,
                 owner_name: restaurantData.owner_name,
@@ -68,14 +88,17 @@ export async function registerRestaurantInCloud(restaurantData) {
 }
 
 /**
- * Sync Ticket to Supabase Cloud
+ * Sync Ticket to Supabase Cloud (idempotent upsert + item replacement)
  */
 export async function syncTicketToCloud(restaurantId, orderData, ticketId) {
-    if (!isCloudConfigured() || !restaurantId) return;
+    if (!isCloudConfigured() || !restaurantId || !ticketId) return false;
 
     try {
         const client = getSupabaseClient();
         const safeData = orderData || {};
+        const createdAtIso = safeData.created_at
+            ? (String(safeData.created_at).includes('T') ? safeData.created_at : new Date(`${String(safeData.created_at).replace(' ', 'T')}Z`).toISOString())
+            : new Date().toISOString();
 
         // 1. Insert/Upsert sales ticket
         const { error: ticketError } = await client
@@ -90,33 +113,65 @@ export async function syncTicketToCloud(restaurantId, orderData, ticketId) {
                 grand_total: Number(safeData.grandTotal || safeData.grand_total || 0),
                 payment_method: safeData.paymentMethod || safeData.payment_method || 'Cash',
                 status: safeData.status || 'paid',
-                total_paid: Number(safeData.totalPaid !== undefined ? safeData.totalPaid : safeData.grandTotal || 0)
+                total_paid: Number(safeData.totalPaid !== undefined ? safeData.totalPaid : safeData.total_paid !== undefined ? safeData.total_paid : safeData.grandTotal || safeData.grand_total || 0),
+                created_at: createdAtIso
             }, { onConflict: 'restaurant_id,ticket_id' });
 
         if (ticketError) {
-            console.error('[Supabase] Failed to sync ticket:', ticketError);
-            return;
+            console.error('[Supabase] Failed to sync ticket:', ticketError.message || ticketError);
+            return false;
         }
 
-        // 2. Insert items
+        // 2. Replace line items cleanly so retries never duplicate rows
         const items = safeData.cartItems || safeData.items || [];
         if (items.length > 0) {
+            await client
+                .from('sales_ticket_items')
+                .delete()
+                .eq('restaurant_id', restaurantId)
+                .eq('ticket_id', ticketId);
+
             const ticketItemsRows = items.map(item => ({
                 restaurant_id: restaurantId,
                 ticket_id: ticketId,
-                item_id: item.id || item.item_id || 1,
-                item_name: item.name || 'Item',
-                quantity: item.qty || item.quantity || 1,
+                item_id: Number(item.item_id || item.id || 1),
+                item_name: item.item_name || item.name || 'Item',
+                quantity: Number(item.qty || item.quantity || 1),
                 price_at_time: Number(item.price || item.price_at_time || 0),
                 kot_printed: (item.kot_printed === 1 || item.kot_printed === true) ? 1 : 0
             }));
 
-            await client.from('sales_ticket_items').insert(ticketItemsRows);
+            const { error: itemErr } = await client.from('sales_ticket_items').insert(ticketItemsRows);
+            if (itemErr) {
+                console.warn('[Supabase] Failed to insert ticket items:', itemErr.message);
+                return false;
+            }
         }
         console.log(`[Supabase] Ticket #${ticketId} synced to cloud successfully.`);
+        return true;
     } catch (err) {
         console.warn('[Supabase] Background ticket sync skipped (network/offline):', err.message);
+        return false;
     }
+}
+
+/**
+ * Flush queued offline SQLite tickets to Supabase Cloud
+ */
+export async function syncPendingTicketsQueue(defaultRestaurantId, pendingTickets = []) {
+    if (!isCloudConfigured() || !Array.isArray(pendingTickets) || pendingTickets.length === 0) {
+        return { syncedIds: [] };
+    }
+    const syncedIds = [];
+    for (const ticket of pendingTickets) {
+        const targetResId = ticket.restaurant_id || defaultRestaurantId;
+        if (!targetResId) continue;
+        const ok = await syncTicketToCloud(targetResId, ticket, ticket.ticket_id);
+        if (ok) {
+            syncedIds.push(ticket.ticket_id);
+        }
+    }
+    return { syncedIds };
 }
 
 /**

@@ -9,7 +9,9 @@ const DEFAULT_FORM = {
     name: '',
     price: '',
     category: 'Starters',
-    type: 'veg'
+    type: 'veg',
+    stock_qty: '100',
+    is_active: true
 };
 
 export default function InventoryManager({ onNavigate, currentUser, restaurantId: propRestaurantId }) {
@@ -204,14 +206,18 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
         }
         const restaurantId = effectiveRestaurantId;
         const priceNum = Number(formData.price);
+        const stockNum = Math.max(0, Number(formData.stock_qty ?? 100));
+        const activeBool = formData.is_active !== false;
+        const staffCreator = currentUser?.name || currentUser?.user_id || 'Manager';
         const payload = {
             restaurant_id: restaurantId,
             name: formData.name.trim(),
             price: priceNum,
             category: formData.category,
             type: formData.type,
-            stock_qty: 100,
-            is_active: true
+            stock_qty: stockNum,
+            is_active: activeBool,
+            created_by: staffCreator
         };
 
         try {
@@ -224,6 +230,8 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
                         price: payload.price,
                         category: payload.category,
                         type: payload.type,
+                        stock_qty: payload.stock_qty,
+                        is_active: payload.is_active,
                         updated_at: new Date().toISOString()
                     })
                     .eq('restaurant_id', restaurantId)
@@ -235,6 +243,8 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
                 // Sync local SQLite without re-inserting duplicate into Supabase
                 if (ipcRenderer && editingNumericItemId) {
                     ipcRenderer.send('update-item', { ...payload, item_id: editingNumericItemId, skipCloudSync: true });
+                } else if (window.electronAPI?.updateItem && editingNumericItemId) {
+                    window.electronAPI.updateItem({ ...payload, item_id: editingNumericItemId, skipCloudSync: true });
                 }
             } else {
                 // Insert in Supabase
@@ -252,6 +262,8 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
                 // Sync local SQLite with exact same item_id (skipCloudSync avoids duplicate upsert)
                 if (ipcRenderer) {
                     ipcRenderer.send('add-item', { ...payload, item_id: generatedItemId, skipCloudSync: true });
+                } else if (window.electronAPI?.addItem) {
+                    window.electronAPI.addItem({ ...payload, item_id: generatedItemId, skipCloudSync: true });
                 }
             }
 
@@ -272,9 +284,36 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
             name: item.name,
             price: item.price.toString(),
             category: item.category || 'Starters',
-            type: item.type || 'veg'
+            type: item.type || 'veg',
+            stock_qty: String(item.stock_qty ?? 100),
+            is_active: item.is_active !== false
         });
         window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    const handleToggleAvailable = async (item) => {
+        const nextActive = item.is_active === false ? true : false;
+        const targetId = item.id || item.item_id;
+        const numericId = Number(item.item_id || item.id);
+
+        setItems(prev => prev.map(i => (i.id === item.id || i.item_id === item.item_id) ? { ...i, is_active: nextActive } : i));
+
+        try {
+            const { error } = await supabase
+                .from('inventory')
+                .update({ is_active: nextActive, updated_at: new Date().toISOString() })
+                .eq('restaurant_id', effectiveRestaurantId)
+                .or(`id.eq.${targetId},item_id.eq.${numericId}`);
+            if (error) throw error;
+            setStatusMessage(`"${item.name}" ${nextActive ? 'enabled (visible on POS & Website)' : 'turned OFF (hidden from POS & Website)'}.`);
+        } catch (err) {
+            console.warn('Toggle availability cloud warning:', err);
+        }
+
+        if (!isNaN(numericId)) {
+            if (ipcRenderer?.invoke) await ipcRenderer.invoke('toggle-inventory-active', { itemId: numericId, isActive: nextActive });
+            else if (window.electronAPI?.toggleInventoryActive) await window.electronAPI.toggleInventoryActive({ itemId: numericId, isActive: nextActive });
+        }
     };
 
     const handleDeleteClick = async (itemId, name, numericItemId) => {
@@ -438,6 +477,18 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
                             </select>
                         </div>
 
+                        <div>
+                            <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-1">Stock Qty</label>
+                            <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={formData.stock_qty}
+                                onChange={(e) => setFormData({ ...formData, stock_qty: e.target.value })}
+                                className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                            />
+                        </div>
+
                         <div className="md:col-span-2 lg:col-span-4 flex justify-end gap-3 pt-2">
                             {editingItemId && (
                                 <button
@@ -479,21 +530,25 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
                                         <th className="px-6 py-3.5">Item Name</th>
                                         <th className="px-6 py-3.5">Category</th>
                                         <th className="px-6 py-3.5">Price</th>
+                                        <th className="px-6 py-3.5">Stock</th>
+                                        <th className="px-6 py-3.5">POS &amp; Website</th>
                                         <th className="px-6 py-3.5 text-right">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-100">
                                     {items.length === 0 ? (
                                         <tr>
-                                            <td colSpan="6" className="text-center py-8 text-gray-400 font-medium">
+                                            <td colSpan="8" className="text-center py-8 text-gray-400 font-medium">
                                                 No menu items in database. Add one above!
                                             </td>
                                         </tr>
                                     ) : (
                                         items.map((item) => {
                                             const id = item.item_id || item.id;
+                                            const isActive = item.is_active !== false;
+                                            const stockQty = item.stock_qty !== undefined && item.stock_qty !== null ? Number(item.stock_qty) : 100;
                                             return (
-                                                <tr key={id} className="hover:bg-gray-50/80 transition-colors">
+                                                <tr key={id} className={`hover:bg-gray-50/80 transition-colors ${!isActive ? 'opacity-65 bg-gray-50' : ''}`}>
                                                     <td className="px-6 py-4 font-bold text-gray-900">#{id}</td>
                                                     <td className="px-6 py-4">
                                                         <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${item.type === 'veg' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
@@ -505,6 +560,25 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
                                                     <td className="px-6 py-4 font-semibold text-gray-600">{item.category}</td>
                                                     <td className="px-6 py-4 font-extrabold text-gray-900 text-base">
                                                         ₹{Number(item.price).toFixed(2)}
+                                                    </td>
+                                                    <td className="px-6 py-4">
+                                                        <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${stockQty <= 10 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>
+                                                            {stockQty}
+                                                        </span>
+                                                    </td>
+                                                    <td className="px-6 py-4">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleToggleAvailable(item)}
+                                                            className={`px-3 py-1 rounded-full text-xs font-extrabold border transition-all cursor-pointer ${
+                                                                isActive
+                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
+                                                                    : 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
+                                                            }`}
+                                                            title="Toggle item visibility on POS & Customer Website"
+                                                        >
+                                                            {isActive ? '🟢 On (Live)' : '🔴 Off (Hidden)'}
+                                                        </button>
                                                     </td>
                                                     <td className="px-6 py-4 text-right space-x-2">
                                                         <button
