@@ -2171,7 +2171,7 @@ export default function POS({
                                 <span>🚪</span><span>Logout</span>
                             </button>
                             <div className="text-[10px] text-center text-gray-400">
-                                Dine360 POS v1.2.9 • {effectiveRestaurantName}
+                                Dine360 POS v1.2.10 • {effectiveRestaurantName}
                             </div>
                         </div>
                     </div>
