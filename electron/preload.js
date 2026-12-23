@@ -49,6 +49,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     verifyManagerPin: (pin) => ipcRenderer.invoke('verify-manager-pin', pin),
     cancelTicket: (payload) => ipcRenderer.invoke('cancel-ticket', payload),
     saveSetting: (key, value) => ipcRenderer.invoke('save-setting', key, value),
+    savePrinterSettings: (settings) => ipcRenderer.invoke('save-printer-settings', settings),
     onAuthenticatePinResponse: (callback) => {
         const handler = (event, response) => callback(response);
         ipcRenderer.on('authenticate-pin-response', handler);

@@ -73,7 +73,13 @@ export default function POS({
     const [isManualSyncing, setIsManualSyncing] = useState(false);
 
     // Tables dynamically loaded from Supabase for effectiveRestaurantId
-    const [tables, setTables] = useState([]);
+    const [tables, setTables] = useState(() => {
+        // Seed from cache so table counters don't flash 0 before first sync
+        try {
+            const cached = JSON.parse(localStorage.getItem(`dine360_tables_cache_${effectiveRestaurantId}`) || 'null');
+            return Array.isArray(cached) ? cached : [];
+        } catch { return []; }
+    });
     const menuItemsRef = useRef([]);
     useEffect(() => {
         menuItemsRef.current = menuItems;
@@ -81,7 +87,8 @@ export default function POS({
 
     const [orderType, setOrderType] = useState(initialDraft?.orderType || "Dine-In");
     const [selectedTable, setSelectedTable] = useState(initialDraft?.selectedTable || null);
-    const [captain, setCaptain] = useState(currentUser?.name || "Captain Ramesh");
+    const [captain, setCaptain] = useState(currentUser?.name || "Staff"); // Manager/Cashier only: no captain selection
+    useEffect(() => { if (currentUser?.name) setCaptain(currentUser.name); }, [currentUser?.name]);
     const [lockedTables, setLockedTables] = useState({}); // tableId -> boolean
     const lockedTablesRef = useRef({});
     useEffect(() => {
@@ -246,6 +253,12 @@ export default function POS({
         fetchPrinters();
         return () => { isMounted = false; };
     }, []);
+
+    // Wait until receipt state has actually rendered before triggering print,
+    // otherwise auto-print captures a blank / previous receipt.
+    const waitForReceiptRender = () => new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 80)));
+    });
 
     const handlePrintReceipt = async () => {
         setPrintStatus('Sending to Printer...');
@@ -499,6 +512,7 @@ export default function POS({
             const newTableCarts = {};
             const newTableLocks = {};
             const tableBills = {};
+            const tableOrderTimes = {}; // tableId -> earliest pending order created_at (table timer start)
             const newDeliveryPreOrders = [];
             let newlyArrivedOrder = null;
 
@@ -572,6 +586,9 @@ export default function POS({
                     }
                 }
 
+                if (order.created_at && (!tableOrderTimes[tId] || order.created_at < tableOrderTimes[tId])) {
+                    tableOrderTimes[tId] = order.created_at;
+                }
                 if (!newTableCarts[tId]) newTableCarts[tId] = [];
                 qrSyncedTablesRef.current.add(String(tId));
 
@@ -599,7 +616,7 @@ export default function POS({
                 });
 
                 const bill = Math.round(calculateBillTotals(newTableCarts[tId], taxSettings).grandTotal);
-                tableBills[tId] = (tableBills[tId] || 0) + bill;
+                tableBills[tId] = bill; // cart already cumulative per table; adding again double-counts
                 if (order.status === 'bill_printed') {
                     newTableLocks[tId] = true;
                 }
@@ -619,10 +636,23 @@ export default function POS({
                     cap: t.seating_capacity || t.cap || t.capacity || 4,
                     section: t.section || (index % 3 === 0 ? "AC Hall" : index % 4 === 0 ? "VIP Section" : "Main Dining"),
                     status: isPrinted ? 'bill_printed' : (hasPending ? 'occupied' : (t.status || 'empty').toLowerCase()),
-                    bill: tableBills[t.id] || t.bill || 0
+                    bill: hasPending ? (tableBills[t.id] || 0) : 0,
+                    // Timer starts when the order was placed, not when the table row was created
+                    occupiedSince: hasPending ? (tableOrderTimes[t.id] || null) : null,
+                    order_created_at: tableOrderTimes[t.id] || null,
+                    created_at: hasPending && tableOrderTimes[t.id] ? tableOrderTimes[t.id] : t.created_at
                 };
             });
-            setTables(formattedTables);
+            if (formattedTables.length > 0) {
+                setTables(prev => formattedTables.map(ft => {
+                    const p = prev.find(x => x.id === ft.id);
+                    return {
+                        ...ft,
+                        occupiedSince: ft.status === 'empty' ? null : (ft.occupiedSince || p?.occupiedSince || null),
+                        bill: ft.bill || (ft.status !== 'empty' ? (p?.bill || 0) : 0)
+                    };
+                }));
+            } // empty fetch: keep previous tables instead of flashing counters to 0
             try {
                 if (formattedTables.length > 0) {
                     localStorage.setItem(tableCacheKey, JSON.stringify(formattedTables));
@@ -678,7 +708,7 @@ export default function POS({
                     setLiveOrderNotification({
                         isDeliveryPreOrder: false,
                         tableId: matched ? matched.id : targetTableNum,
-                        tableNum: matched ? (matched.table_name || `Table ${targetTableNum}`) : (newlyArrivedOrder.table_name || `Table ${targetTableNum}`),
+                        tableNum: matched ? (matched.table_name || 'Table') : (newlyArrivedOrder.table_name && !/^[0-9a-f-]{36}$/i.test(newlyArrivedOrder.table_name) ? newlyArrivedOrder.table_name : 'Table'),
                         itemsCount,
                         amount,
                         items: itemsList,
@@ -729,6 +759,14 @@ export default function POS({
 
     const isCurrentTableLocked = Boolean(selectedTable && lockedTables[selectedTable]);
     const cart = orderType === 'Dine-In' ? (selectedTable ? (tableCarts[selectedTable] || []) : []) : quickCart;
+
+    // Never show a raw table UUID in headers/toasts/receipts: table name only.
+    const isUuidLike = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || '').trim());
+    const tableDisplayName = (tableObj, fallbackId) => {
+        const matched = (tableObj && tableObj.num) ? tableObj : tables.find(t => t.id === (tableObj?.id || fallbackId));
+        const num = matched?.num;
+        return num && !isUuidLike(num) ? String(num) : 'Table';
+    };
 
     // Physical Keyboard Shortcuts (F2: Dine-in, F3: Takeaway, F4: Print KOT, Spacebar: Search)
     useEffect(() => {
@@ -857,11 +895,11 @@ export default function POS({
             setTableCarts(prev => ({ ...prev, [selectedTable]: newCart }));
 
             const tot = calculateBillTotals(newCart, taxSettings).grandTotal;
-            setTables(prev => prev.map(t => t.id === selectedTable ? { ...t, status: 'occupied', bill: tot } : t));
+            setTables(prev => prev.map(t => t.id === selectedTable ? { ...t, status: 'occupied', bill: tot, occupiedSince: t.occupiedSince || new Date().toISOString() } : t));
         } else {
-            const existing = quickCart.find(c => c.id === item.id);
+            const existing = quickCart.find(c => c.id === item.id && (!c.kot_printed || c.kot_printed === 0));
             if (existing) {
-                setQuickCart(quickCart.map(c => c.id === item.id ? { ...c, qty: c.qty + 1 } : c));
+                setQuickCart(quickCart.map(c => c === existing ? { ...c, qty: c.qty + 1 } : c));
             } else {
                 setQuickCart([...quickCart, { ...item, qty: 1, kot_printed: 0 }]);
             }
@@ -869,45 +907,73 @@ export default function POS({
     };
 
     const updateQty = (targetItemOrId, delta, targetIndex) => {
+        // Qty change on an already-sent (kot_printed) line must not silently
+        // rewrite kitchen history: the delta becomes a NEW unsent line
+        // (extra qty, or a negative cancellation line) so a fresh KOT is needed.
+        const applyQtyDelta = (currentCart) => {
+            let idx = (typeof targetIndex === 'number') ? targetIndex : -1;
+            if (idx < 0 || !currentCart[idx]) {
+                const targetId = typeof targetItemOrId === 'object' ? targetItemOrId?.id : targetItemOrId;
+                idx = currentCart.findIndex(c => c === targetItemOrId || (targetItemOrId?.cartKey && c.cartKey === targetItemOrId.cartKey));
+                if (idx < 0) idx = currentCart.findIndex(c => c.id === targetId);
+            }
+            if (idx < 0 || !currentCart[idx] || !delta) return currentCart;
+            const line = currentCart[idx];
+            if (!line.kot_printed || Number(line.kot_printed) === 0) {
+                return currentCart
+                    .map((c, i) => i === idx ? { ...c, qty: c.qty + delta } : c)
+                    .filter(c => c.qty !== 0);
+            }
+            // Sent line: keep it untouched, record only the delta as unsent.
+            let next = [...currentCart];
+            if (delta > 0) {
+                const unsentIdx = next.findIndex(c => c.id === line.id && (!c.kot_printed || Number(c.kot_printed) === 0) && c.qty > 0);
+                if (unsentIdx >= 0) {
+                    next[unsentIdx] = { ...next[unsentIdx], qty: next[unsentIdx].qty + delta };
+                } else {
+                    next.push({ ...line, qty: delta, kot_printed: 0, is_delta: true, cartKey: `${line.id}-delta-${Date.now()}` });
+                }
+            } else {
+                let remaining = Math.min(-delta, next.filter(c => c.id === line.id).reduce((sum, c) => sum + c.qty, 0));
+                if (remaining <= 0) return currentCart;
+                const unsentIdx = next.findIndex(c => c.id === line.id && (!c.kot_printed || Number(c.kot_printed) === 0) && c.qty > 0);
+                if (unsentIdx >= 0) {
+                    const take = Math.min(remaining, next[unsentIdx].qty);
+                    next[unsentIdx] = { ...next[unsentIdx], qty: next[unsentIdx].qty - take };
+                    remaining -= take;
+                }
+                if (remaining > 0) {
+                    const cancelIdx = next.findIndex(c => c.id === line.id && c.is_cancellation && (!c.kot_printed || Number(c.kot_printed) === 0));
+                    if (cancelIdx >= 0) {
+                        next[cancelIdx] = { ...next[cancelIdx], qty: next[cancelIdx].qty - remaining };
+                    } else {
+                        next.push({ ...line, qty: -remaining, kot_printed: 0, is_delta: true, is_cancellation: true, cartKey: `${line.id}-cancel-${Date.now()}` });
+                    }
+                }
+                next = next.filter(c => c.qty !== 0);
+            }
+            setPrintStatus(`⚠️ Qty changed on sent KOT item "${line.name}" — new KOT needed for the change.`);
+            setTimeout(() => setPrintStatus(null), 4000);
+            return next;
+        };
+
         if (orderType === 'Dine-In') {
             if (!selectedTable) return;
             if (isCurrentTableLocked) {
                 alert("Table is locked. Unlock to modify items.");
                 return;
             }
-
-            const currentCart = tableCarts[selectedTable] || [];
-            let newCart;
-
-            if (typeof targetIndex === 'number') {
-                newCart = currentCart.map((c, idx) => {
-                    if (idx === targetIndex) return { ...c, qty: c.qty + delta };
-                    return c;
-                }).filter(c => c.qty > 0);
-            } else {
-                const targetId = typeof targetItemOrId === 'object' ? targetItemOrId.id : targetItemOrId;
-                newCart = currentCart.map(c => {
-                    if (c === targetItemOrId || c.cartKey === targetItemOrId?.cartKey || c.id === targetId) {
-                        return { ...c, qty: c.qty + delta };
-                    }
-                    return c;
-                }).filter(c => c.qty > 0);
-            }
-
+            const newCart = applyQtyDelta(tableCarts[selectedTable] || []);
             setTableCarts(prev => ({ ...prev, [selectedTable]: newCart }));
-
             const tot = calculateBillTotals(newCart, taxSettings).grandTotal;
             setTables(prev => prev.map(t => t.id === selectedTable ? {
                 ...t,
                 status: newCart.length > 0 ? (lockedTables[selectedTable] ? 'bill_printed' : 'occupied') : 'empty',
-                bill: newCart.length > 0 ? tot : 0
+                bill: newCart.length > 0 ? tot : 0,
+                occupiedSince: newCart.length > 0 ? (t.occupiedSince || new Date().toISOString()) : null
             } : t));
         } else {
-            const targetId = typeof targetItemOrId === 'object' ? targetItemOrId.id : targetItemOrId;
-            setQuickCart(quickCart.map(c => {
-                if (c.id === targetId) return { ...c, qty: c.qty + delta };
-                return c;
-            }).filter(c => c.qty > 0));
+            setQuickCart(applyQtyDelta(quickCart));
         }
     };
 
@@ -980,34 +1046,48 @@ export default function POS({
     // Pack / Print KOT for a Website Takeaway Pre-Order in the Delivery Queue
     const handlePackPreOrder = async (preOrder) => {
         if (!preOrder) return;
-        const updatedItems = (preOrder.items || []).map(i => ({ ...i, kot_printed: 1 }));
         const customerLabel = preOrder.customer_name
             ? `Takeaway - ${preOrder.customer_name}`
             : (preOrder.table_name || 'Takeaway');
+        const itemsToPrint = (preOrder.items || []).map(i => ({ ...i }));
 
+        // Print FIRST. Only mark kot_printed / Preparing after a successful
+        // print, otherwise a failed/cancelled print loses the KOT forever.
         try {
             const kotPayload = {
                 orderType: 'Takeaway',
                 order_type: 'Takeaway',
                 tableNumber: customerLabel,
                 table_number: customerLabel,
-                cartItems: updatedItems,
-                items: updatedItems,
+                cartItems: itemsToPrint,
+                items: itemsToPrint,
                 kitchenPrinter: printerSettings?.kotPrinter || selectedPrinter || undefined,
                 barPrinter: printerSettings?.kotPrinter || selectedPrinter || undefined,
                 captain: captain || 'Pickup Counter',
-                kotNumber: 1
+                // No sequence cap: each Pack/reprint gets the next KOT number
+                kotNumber: Number(preOrder.kot_count || preOrder.kotNumber || 0) + 1
             };
             const targetKotPrinter = printerSettings?.kotPrinter || selectedPrinter || undefined;
+            let printResult = null;
             if (ipcRenderer && ipcRenderer.invoke) {
-                await ipcRenderer.invoke('print-kot', kotPayload, targetKotPrinter);
+                printResult = await ipcRenderer.invoke('print-kot', kotPayload, targetKotPrinter);
             } else if (window.electronAPI?.printKot) {
-                await window.electronAPI.printKot(kotPayload, targetKotPrinter);
+                printResult = await window.electronAPI.printKot(kotPayload, targetKotPrinter);
+            } else {
+                throw new Error('No KOT printer available');
+            }
+            if (printResult && printResult.success === false) {
+                throw new Error(printResult.error || 'KOT print failed or was cancelled');
             }
         } catch (err) {
-            console.warn('Pre-order KOT print warning:', err);
+            console.warn('Pre-order KOT print failed:', err);
+            setLastErrorMsg(err.message || 'KOT print failed');
+            setPrintStatus(`⚠️ KOT print failed for ${customerLabel}: ${err.message || 'printer unreachable'}. NOT marked Preparing — tap Pack again to retry.`);
+            setTimeout(() => setPrintStatus(null), 6000);
+            return;
         }
 
+        const updatedItems = itemsToPrint.map(i => ({ ...i, kot_printed: 1 }));
         if (effectiveRestaurantId) {
             let { error } = await supabase
                 .from('restaurant_orders')
@@ -1024,7 +1104,7 @@ export default function POS({
             }
         }
 
-        setDeliveryPreOrders(prev => prev.map(o => o.id === preOrder.id ? { ...o, status: 'Preparing', items: updatedItems, isKotPrinted: true } : o));
+        setDeliveryPreOrders(prev => prev.map(o => o.id === preOrder.id ? { ...o, status: 'Preparing', items: updatedItems, isKotPrinted: true, kot_count: Number(o.kot_count || o.kotNumber || 0) + 1 } : o));
         if (activeDeliveryOrderId === preOrder.id) {
             setQuickCart(updatedItems);
         }
@@ -1091,14 +1171,25 @@ export default function POS({
     };
 
     // State 2 -> State 2 (Hold & KOT Printed)
+    const collapseSentCart = (rawItems = []) => {
+        const mergedMap = new Map();
+        (rawItems || []).forEach(it => {
+            const k = `${it.id ?? it.item_id}__${it.name}__${it.price}`;
+            if (!mergedMap.has(k)) {
+                mergedMap.set(k, { ...it, is_delta: false, is_cancellation: false, kot_printed: 1 });
+            } else {
+                const ex = mergedMap.get(k);
+                ex.qty = Number(ex.qty || 0) + Number(it.qty || 0);
+            }
+        });
+        return Array.from(mergedMap.values()).filter(it => Number(it.qty) > 0);
+    };
+
     const handleHoldAndPrintSuccess = (cartData, ticketId, printKotRes) => {
         const targetTable = selectedTable;
-        if (orderType === 'Dine-In') {
-            const updatedItems = (cartData.cartItems || cartData.items || []).map(i => ({
-                ...i,
-                kot_printed: 1
-            }));
+        const updatedItems = collapseSentCart(cartData.cartItems || cartData.items || []);
 
+        if (orderType === 'Dine-In') {
             // Track that KOT has been approved by Cashier
             if (targetTable) {
                 kotSentTablesRef.current.add(String(targetTable));
@@ -1112,15 +1203,10 @@ export default function POS({
             setTableCarts(prev => ({ ...prev, [targetTable]: updatedItems }));
             setTables(prev => prev.map(t => t.id === targetTable ? {
                 ...t,
-                status: 'occupied',
-                bill: Math.round(cartData.grandTotal)
+                status: updatedItems.length > 0 ? 'occupied' : 'empty',
+                bill: updatedItems.length > 0 ? Math.round(cartData.grandTotal) : 0
             } : t));
         } else {
-            // For Takeaway: keep items in quickCart marked as kot_printed: 1 so cashier can settle later
-            const updatedItems = (cartData.cartItems || cartData.items || []).map(i => ({
-                ...i,
-                kot_printed: 1
-            }));
             setQuickCart(updatedItems);
         }
 
@@ -1128,11 +1214,6 @@ export default function POS({
         // Note: status stays 'Pending' to comply with Postgres CHECK (status IN ('Pending', 'Completed', 'Cancelled'))
         if (targetTable && effectiveRestaurantId) {
             try {
-                const currentCart = tableCarts[targetTable] || cartData.cartItems || cartData.items || [];
-                const updatedItems = currentCart.map(i => ({
-                    ...i,
-                    kot_printed: 1
-                }));
                 const matchedT = tables.find(t => t.id === targetTable || String(t.num) === String(targetTable));
                 const tableIdQuery = matchedT ? matchedT.id : targetTable;
 
@@ -1168,7 +1249,7 @@ export default function POS({
     const handlePrintBill = async (tableOrNull, openTicketOrNull) => {
         const targetTableId = tableOrNull ? tableOrNull.id : selectedTable;
         const currentTableObj = tables.find(t => t.id === targetTableId) || tableOrNull;
-        const tableNumberStr = currentTableObj ? (currentTableObj.num || String(currentTableObj.id)) : String(targetTableId || '01');
+        const tableNumberStr = tableDisplayName(currentTableObj || tableOrNull, targetTableId);
         const items = openTicketOrNull?.items || openTicketOrNull?.cartItems || tableCarts[targetTableId] || cart;
         const ticketId = openTicketOrNull?.ticket_id || activeTicketId;
 
@@ -1209,7 +1290,7 @@ export default function POS({
             captain,
             paymentMethod: 'Bill Check (Unpaid)'
         });
-        await new Promise((r) => setTimeout(r, 80));
+        await waitForReceiptRender();
 
         // Print physical bill receipt
         await handlePrintReceipt();
@@ -1269,7 +1350,7 @@ export default function POS({
 
         setTables(prev => prev.map(t => t.id === tableId ? { ...t, status: 'occupied' } : t));
         setRefreshGridTrigger(prev => prev + 1);
-        setPrintStatus(`🔓 Table ${table.num} unlocked! Staff can now add items to KOT.`);
+        setPrintStatus(`🔓 ${tableDisplayName(table, tableId)} unlocked! Staff can now add items to KOT.`);
         setTimeout(() => setPrintStatus(null), 3500);
     };
 
@@ -1323,10 +1404,21 @@ export default function POS({
         const currentOrderType = rawOrderType === 'Delivery' && (preOrderId || activeDeliveryOrderId) ? 'Takeaway' : rawOrderType;
         const targetTable = tableInfo?.id || selectedTable;
         const tableNumberStr = currentOrderType === 'Dine-In'
-            ? (tableInfo?.num || String(targetTable || '01'))
+            ? tableDisplayName(tableInfo, targetTable)
             : String(customerLabel || 'Takeaway').slice(0, 50);
 
         const paymentSummary = tenderDetails.paymentSummary;
+
+        // Cashier cannot give a 100% discount. (No manager-PIN verify helper
+        // exists in POS.jsx, so full manager-approval flow must live in the
+        // split modal / auth layer; this guard at least blocks free bills
+        // and leaves the modal + entered tenders untouched.)
+        if (!isManager && discountAmt > 0 && s > 0 && discountAmt >= s) {
+            alert('100% discount needs a Manager login. Please ask the manager to settle this bill.');
+            setPrintStatus('⚠️ 100% discount blocked for Cashier — manager approval required.');
+            setTimeout(() => setPrintStatus(null), 5000);
+            return;
+        }
 
         // Audit log if a discount was applied
         if (discountAmt > 0) {
@@ -1434,8 +1526,17 @@ export default function POS({
                         table_number: tableNumberStr,
                         subtotal: bSub,
                         tax: bTax,
+                        cgst: c,
+                        sgst: g,
+                        cgst_rate: cRate,
+                        sgst_rate: gRate,
+                        discount: discountAmt,
+                        service_charge: svc,
+                        round_off: rOff,
                         grand_total: bTotal,
                         payment_method: paymentSummary || 'Cash',
+                        captain: tenderDetails.captain || captain,
+                        created_by: staffCreator,
                         status: 'paid',
                         total_paid: bTotal
                     }, { onConflict: 'restaurant_id,ticket_id' });
@@ -1473,11 +1574,6 @@ export default function POS({
 
         if (isElectronHost) {
             setTimeout(() => refreshSyncStatus(), 700);
-        }
-
-        // Print final settled receipt if autoPrintBill is enabled
-        if (printerSettings?.autoPrintBill !== false) {
-            await handlePrintReceipt();
         }
 
         // Reset Table to State 4: Settled / Empty (Green)
@@ -1569,7 +1665,9 @@ export default function POS({
             selectedTable: targetTable,
             tableNumber: tableNumberStr,
             paymentMethod: paymentSummary,
-            captain: tenderDetails.captain || captain
+            captain: tenderDetails.captain || captain,
+            cashierName: currentUser?.name || captain,
+            staffRole: currentUser?.role || 'cashier'
         };
 
         setCompletedTicket(completed);
@@ -1578,7 +1676,14 @@ export default function POS({
         setSplitModalData(null);
         setRefreshGridTrigger(prev => prev + 1);
 
-        setPrintStatus(`✓ Table ${tableNumberStr} Settled (${paymentSummary}) & Reset to Empty!`);
+        setPrintStatus(`✓ ${tableNumberStr} Settled (${paymentSummary}) & Reset to Empty!`);
+
+        // Auto-print only after the settled receipt has rendered, so it
+        // never prints blank or the previous bill.
+        if (printerSettings?.autoPrintBill !== false) {
+            await waitForReceiptRender();
+            await handlePrintReceipt();
+        }
         setTimeout(() => setPrintStatus(null), 4000);
     };
 
@@ -1655,9 +1760,10 @@ export default function POS({
         const targetItems = targetTicket?.items || targetTicket?.cartItems || tableCarts[targetTable.id] || [];
 
         const combinedItems = [...targetItems, ...sourceItems];
-        const combSubtotal = combinedItems.reduce((sum, i) => sum + (i.price * (i.qty || 1)), 0);
-        const combTax = combSubtotal * 0.05;
-        const combGrandTotal = combSubtotal + combTax;
+        const combTotals = calculateBillTotals(combinedItems, taxSettings);
+        const combSubtotal = combTotals.subtotal;
+        const combTax = combTotals.cgst + combTotals.sgst;
+        const combGrandTotal = combTotals.grandTotal;
 
         const targetTicketId = targetTicket?.ticket_id;
         const sourceTicketId = sourceTicket?.ticket_id;
@@ -1669,6 +1775,10 @@ export default function POS({
                     await ipcRenderer.invoke('update-open-ticket', targetTicketId, {
                         subtotal: combSubtotal,
                         tax: combTax,
+                        cgstRate: combTotals.cgstRate,
+                        sgstRate: combTotals.sgstRate,
+                        serviceCharge: combTotals.serviceCharge,
+                        roundOff: combTotals.roundOff,
                         grandTotal: combGrandTotal,
                         cartItems: combinedItems
                     });
@@ -1676,6 +1786,10 @@ export default function POS({
                     await window.electronAPI.updateOpenTicket(targetTicketId, {
                         subtotal: combSubtotal,
                         tax: combTax,
+                        cgstRate: combTotals.cgstRate,
+                        sgstRate: combTotals.sgstRate,
+                        serviceCharge: combTotals.serviceCharge,
+                        roundOff: combTotals.roundOff,
                         grandTotal: combGrandTotal,
                         cartItems: combinedItems
                     });
@@ -1685,13 +1799,31 @@ export default function POS({
             }
         }
 
-        // 2. Close source ticket as merged
+        // 2. Close source ticket as MERGED with zero revenue. Passing only a
+        // string let close-ticket treat it as a paid bill at full total, so
+        // dashboard/reports double-counted the merged amount.
         if (sourceTicketId) {
+            const mergedClosePayload = {
+                status: 'merged',
+                paymentMethod: `Merged into ${tableDisplayName(targetTable)}`,
+                note: `Merged into ${tableDisplayName(targetTable)}`,
+                subtotal: 0,
+                tax: 0,
+                cgstRate: 0,
+                sgstRate: 0,
+                discount: 0,
+                serviceCharge: 0,
+                roundOff: 0,
+                grandTotal: 0,
+                totalPaid: 0,
+                restaurantId: effectiveRestaurantId,
+                createdBy: currentUser?.name || currentUser?.user_id || 'Staff'
+            };
             try {
                 if (ipcRenderer && ipcRenderer.invoke) {
-                    await ipcRenderer.invoke('close-ticket', sourceTicketId, `Merged into Table ${targetTable.num}`);
+                    await ipcRenderer.invoke('close-ticket', sourceTicketId, mergedClosePayload);
                 } else if (window.electronAPI?.closeTicket) {
-                    await window.electronAPI.closeTicket(sourceTicketId, `Merged into Table ${targetTable.num}`);
+                    await window.electronAPI.closeTicket(sourceTicketId, mergedClosePayload);
                 }
             } catch (err) {
                 console.warn('Error closing merged source ticket:', err);
@@ -1734,7 +1866,7 @@ export default function POS({
         setActiveTicketId(targetTicketId || null);
         setRefreshGridTrigger(prev => prev + 1);
 
-        setPrintStatus(`🔗 Tables Merged: ${sourceTable.num} merged into Master Table ${targetTable.num}! Total: ₹${combGrandTotal.toFixed(2)}`);
+        setPrintStatus(`🔗 Tables Merged: ${tableDisplayName(sourceTable)} merged into ${tableDisplayName(targetTable)}! Total: ₹${combGrandTotal.toFixed(2)}`);
         setTimeout(() => setPrintStatus(null), 4500);
     };
 
@@ -2039,7 +2171,7 @@ export default function POS({
                                 <span>🚪</span><span>Logout</span>
                             </button>
                             <div className="text-[10px] text-center text-gray-400">
-                                Dine360 POS v1.2.8 • {effectiveRestaurantName}
+                                Dine360 POS v1.2.9 • {effectiveRestaurantName}
                             </div>
                         </div>
                     </div>
@@ -2079,7 +2211,7 @@ export default function POS({
                                         type="button"
                                         onClick={handleTriggerCloudSync}
                                         disabled={isManualSyncing}
-                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 cursor-pointer"
+                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 cursor-pointer disabled:bg-amber-100 disabled:text-amber-900 disabled:border-amber-400 disabled:cursor-not-allowed disabled:opacity-100"
                                         title="Click to sync pending offline bills to cloud now"
                                     >
                                         <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse"></span>
@@ -2119,7 +2251,7 @@ export default function POS({
                                 onClick={() => setView("dine-in")}
                                 className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${view === "dine-in" ? "bg-white shadow-xs text-orange-600" : "text-gray-500 hover:text-gray-900"}`}
                             >
-                                <span>🍽️</span> Dine In
+                                <span>🍽️</span> Floor Plan
                             </button>
                         </div>
                     </div>
@@ -2202,7 +2334,7 @@ export default function POS({
                                                     </div>
                                                     <span className="text-[10px] font-bold text-gray-600 uppercase tracking-wider">{item.category}</span>
                                                 </div>
-                                                <h3 className="font-bold text-gray-900 leading-tight mb-1 text-sm">{item.name}</h3>
+                                                <h3 className="font-bold text-gray-900 leading-tight mb-1 text-sm capitalize">{item.name}</h3>
                                                 <p className="text-gray-600 font-black text-sm">₹{Number(item.price).toFixed(2)}</p>
                                             </div>
                                             <button className="mt-3 w-full py-2 bg-gray-50 text-gray-800 font-bold rounded-xl text-xs transition-colors pointer-events-none border border-gray-100">
@@ -2271,14 +2403,18 @@ export default function POS({
                 accentText="text-orange-500"
                 onPayAndPrint={handleOpenSplitModal}
                 onHoldAndPrintSuccess={handleHoldAndPrintSuccess}
+                onHoldAndPrintFailure={(err, ticketId) => { if (ticketId) setActiveTicketId(ticketId); setPrintStatus(`⚠️ KOT print failed/cancelled: ${err?.message || err || 'printer unreachable'}. Items not marked sent — try again.`); setTimeout(() => setPrintStatus(null), 6000); }}
+                onKotPrintCancel={(ticketId) => { if (ticketId) setActiveTicketId(ticketId); setPrintStatus('⚠️ KOT print cancelled. Items not marked sent — try again.'); setTimeout(() => setPrintStatus(null), 6000); }}
                 selectedPrinter={printerSettings?.kotPrinter || selectedPrinter}
                 activeTicketId={activeTicketId}
                 captain={captain}
-                setCaptain={setCaptain}
+                setCaptain={() => { /* Manager/Cashier only: captain selection removed, field stays current user */ }}
+                autoPrintKot={printerSettings?.autoPrintKot !== false && printerSettings?.autoPrintKOT !== false}
+                autoPrintKOT={printerSettings?.autoPrintKot !== false && printerSettings?.autoPrintKOT !== false}
                 isTableLocked={isCurrentTableLocked}
                 onPrintBill={() => handlePrintBill(null, null)}
                 onOpenSplitModal={() => handleOpenSplitModal(null, null)}
-                onUnlockTable={() => handleUnlockTable({ id: selectedTable, num: `Table ${selectedTable}` }, { ticket_id: activeTicketId })}
+                onUnlockTable={() => handleUnlockTable({ id: selectedTable, num: tableDisplayName(null, selectedTable) }, { ticket_id: activeTicketId })}
                 onBrowseMenu={() => setView('menu')}
                 deliveryPreOrders={deliveryPreOrders}
                 onPackPreOrder={handlePackPreOrder}
@@ -2348,6 +2484,7 @@ export default function POS({
                     taxSettings={taxSettings}
                     activeTicketId={splitModalData.ticketId}
                     captain={captain}
+                    currentUser={currentUser}
                     onConfirmSettle={handleConfirmSettle}
                 />
             )}

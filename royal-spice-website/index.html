@@ -856,6 +856,25 @@
             } catch { }
         }
 
+        function getSavedPickupCodes() {
+            try {
+                const parsed = JSON.parse(localStorage.getItem('royal_spice_pickup_codes_' + (currentResId || DEFAULT_RESTAURANT_ID)) || '{}');
+                return (parsed && typeof parsed === 'object') ? parsed : {};
+            } catch { return {}; }
+        }
+
+        function savePickupCode(orderId, pickupCode) {
+            if (!orderId || !pickupCode) return;
+            try {
+                const map = getSavedPickupCodes();
+                map[orderId] = pickupCode;
+                const keys = Object.keys(map).slice(-20);
+                const trimmed = {};
+                keys.forEach(k => { trimmed[k] = map[k]; });
+                localStorage.setItem('royal_spice_pickup_codes_' + (currentResId || DEFAULT_RESTAURANT_ID), JSON.stringify(trimmed));
+            } catch { }
+        }
+
         function pruneTakeawayOrderIds(activeIds) {
             try {
                 localStorage.setItem(getTakeawayStorageKey(), JSON.stringify(activeIds || []));
@@ -883,7 +902,7 @@
                         .select('*')
                         .eq('restaurant_id', currentResId)
                         .in('id', savedIds)
-                        .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed', 'Confirmed', 'Preparing'])
+                        .in('status', ['Pending', 'pending', 'Placed', 'Accepted', 'KOT_Printed', 'kot_printed', 'Confirmed', 'Preparing', 'Ready'])
                         .order('created_at', { ascending: true });
 
                     if (!error && data) {
@@ -903,7 +922,7 @@
                     .select('*')
                     .eq('restaurant_id', currentResId)
                     .eq('table_id', String(currentTableId))
-                    .in('status', ['Pending', 'pending', 'KOT_Printed', 'kot_printed', 'Confirmed', 'Preparing'])
+                    .in('status', ['Pending', 'pending', 'Placed', 'Accepted', 'KOT_Printed', 'kot_printed', 'Confirmed', 'Preparing', 'Ready'])
                     .order('created_at', { ascending: true });
 
                 if (!error && data) {
@@ -1259,6 +1278,13 @@
             if (past.items.length > 0) {
                 html += `
                     <div class="space-y-2.5 ${cart.length > 0 ? 'pt-4 mt-4 border-t border-white/10' : ''}">
+                        ${(() => {
+                            const codes = [...new Set([
+                                ...(pastOrders || []).map(o => o.pickup_code).filter(Boolean),
+                                ...Object.values(getSavedPickupCodes())
+                            ])];
+                            return codes.length ? `<div class="px-1 pb-1 text-xs text-gold font-bold">🎟️ Pickup Code: ${codes.map(c => escapeHtml(c)).join(', ')}</div>` : '';
+                        })()}
                         <div class="flex items-center justify-between px-1">
                             <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">✓ Already Ordered (Sent)</span>
                             <span class="text-[11px] text-emerald-300 font-semibold">₹${past.totalAmount.toFixed(2)}</span>
@@ -1357,7 +1383,7 @@
             }, 2500);
         }
 
-        // 6. Place Order directly into Supabase restaurant_orders table
+        // 6. Place Order via secure place_customer_order RPC (server-side pricing)
         window.placeOrder = async function (tableId, resId) {
             if (!isRestaurantOpenNow) {
                 openCartDrawer();
@@ -1398,7 +1424,16 @@
                 } catch { }
             }
 
-            const total = cart.reduce((sum, item) => sum + (Number(item.price) * Number(item.qty)), 0);
+            // Secure RPC prices items server-side by integer inventory.item_id.
+            const rpcItems = cart.map(i => ({
+                item_id: Number(i.item_id || i.id),
+                qty: Math.max(1, Number(i.qty) || 1)
+            }));
+            if (rpcItems.some(i => !Number.isInteger(i.item_id) || i.item_id <= 0)) {
+                showToast('One item cannot be ordered online right now. Please remove it and try again.', 'error');
+                return;
+            }
+
             const sendBtn = document.getElementById('btn-send-order');
             const drawerBtn = document.getElementById('drawer-send-btn');
             if (sendBtn) { sendBtn.disabled = true; sendBtn.innerText = 'Sending...'; }
@@ -1408,37 +1443,28 @@
                 ? `Takeaway • ${customerName} (${pickupEta})`
                 : (currentTableName || `Table ${targetTable}`);
 
-            const baseOrderPayload = {
-                restaurant_id: targetRes,
-                table_id: isTakeaway ? null : String(targetTable),
-                table_name: labelName,
-                order_type: isTakeaway ? 'Takeaway' : 'Dine-In',
-                items: cart.map(i => ({
-                    id: i.item_id || i.id,
-                    item_id: i.item_id || i.id,
-                    name: i.name,
-                    price: Number(i.price) || 0,
-                    qty: Number(i.qty) || 1,
-                    category: i.category || 'General',
-                    kot_printed: 0
-                })),
-                total_amount: Math.round(total * 100) / 100,
-                status: 'Pending'
-            };
+            // Secure server-side pricing RPC (step6 SQL): client sends only
+            // { item_id, qty }; server validates items, computes total + 5% GST
+            // and returns { order_id, pickup_code, status, subtotal, tax,
+            // total_amount, items }. No direct restaurant_orders insert, and no
+            // client-supplied prices/total. NOTE: step6 SQL must be run in
+            // Supabase before this page is deployed, or orders will fail here.
+            const rpcRes = await activeSupabase.rpc('place_customer_order', {
+                p_restaurant_id: targetRes,
+                p_order_type: isTakeaway ? 'Takeaway' : 'Dine-In',
+                p_table_id: isTakeaway ? null : String(targetTable),
+                p_table_name: labelName,
+                p_customer_name: customerName,
+                p_customer_phone: customerPhone,
+                p_pickup_eta: isTakeaway ? pickupEta : null,
+                p_items: rpcItems
+            });
 
-            const fullOrderPayload = (customerName || customerPhone)
-                ? { ...baseOrderPayload, customer_name: customerName, customer_phone: customerPhone }
-                : baseOrderPayload;
-
-            let insertRes = await activeSupabase.from('restaurant_orders').insert([fullOrderPayload]).select('id');
-
-            // Fallback if existing Supabase table doesn't have customer_name / customer_phone columns yet
-            if (insertRes.error && /customer_name|customer_phone|schema cache/i.test(insertRes.error.message || '')) {
-                insertRes = await activeSupabase.from('restaurant_orders').insert([baseOrderPayload]).select('id');
-            }
-
-            const error = insertRes.error;
-            const insertedRow = Array.isArray(insertRes.data) ? insertRes.data[0] : insertRes.data;
+            const error = rpcRes.error;
+            const rpcData = Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data;
+            const insertedRow = rpcData ? { id: rpcData.order_id, pickup_code: rpcData.pickup_code } : null;
+            const pickupCode = rpcData?.pickup_code || null;
+            const serverTotal = Number(rpcData?.total_amount);
 
             if (sendBtn) {
                 sendBtn.disabled = false;
@@ -1456,6 +1482,7 @@
 
             if (isTakeaway && insertedRow?.id) {
                 saveTakeawayOrderId(insertedRow.id);
+                savePickupCode(insertedRow.id, pickupCode);
             }
 
             closeCartDrawer();
@@ -1464,7 +1491,9 @@
             saveCartToStorage();
             await loadPastTableOrders();
             const updatedPast = getPastOrderedSummary();
-            const estWithGst = updatedPast.totalAmount * 1.05;
+            const estWithGst = Number.isFinite(serverTotal) && serverTotal > 0
+                ? serverTotal
+                : updatedPast.totalAmount * 1.05;
 
             const modal = document.createElement('div');
             modal.className = 'fixed inset-0 z-[10000] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4';
@@ -1483,6 +1512,12 @@
                         <span>${isTakeaway ? 'Est. Total incl. 5% GST' : 'Running Total incl. 5% GST'} (${pluralItems(updatedPast.totalQty)}):</span>
                         <strong class="text-gold text-sm">₹${estWithGst.toFixed(2)}</strong>
                     </div>
+                    ${pickupCode ? `
+                    <div class="p-3 bg-gold/10 rounded-xl border border-gold/40 mb-3">
+                        <div class="text-[11px] uppercase tracking-widest text-gray-400">Your Pickup Code</div>
+                        <div class="text-3xl font-black tracking-[0.2em] text-gold">${escapeHtml(pickupCode)}</div>
+                        <div class="text-[11px] text-gray-400 mt-1">Show this code at the counter to collect your order.</div>
+                    </div>` : ''}
                     ${isTakeaway ? `
                     <div class="p-2.5 bg-white/5 rounded-xl border border-white/10 text-xs text-emerald-300 mb-3">
                         💵 Pay at pickup counter (Cash / UPI / Card)

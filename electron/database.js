@@ -551,6 +551,7 @@ const PAID_TICKETS_RANGE_SQL = `
     LEFT JOIN ticket_items ti ON t.ticket_id = ti.ticket_id
     LEFT JOIN inventory i ON ti.item_id = i.item_id
     WHERE t.status = 'paid'
+      AND LOWER(COALESCE(t.payment_method, '')) NOT LIKE 'merged%'
       AND date(t.created_at, 'localtime') BETWEEN ? AND ?
     GROUP BY t.ticket_id
     ORDER BY t.ticket_id DESC
@@ -566,6 +567,7 @@ const ITEM_SALES_RANGE_SQL = `
     JOIN tickets t ON ti.ticket_id = t.ticket_id
     LEFT JOIN inventory i ON ti.item_id = i.item_id
     WHERE t.status = 'paid'
+      AND LOWER(COALESCE(t.payment_method, '')) NOT LIKE 'merged%'
       AND date(t.created_at, 'localtime') BETWEEN ? AND ?
     GROUP BY COALESCE(NULLIF(ti.item_name, ''), i.name, CAST(ti.item_id AS TEXT))
     ORDER BY total_qty DESC, total_sales DESC
@@ -628,6 +630,7 @@ export function getDashboardMetrics(callback) {
                         JOIN tickets t ON ti.ticket_id = t.ticket_id
                         LEFT JOIN inventory i ON ti.item_id = i.item_id
                         WHERE t.status = 'paid'
+                          AND LOWER(COALESCE(t.payment_method, '')) NOT LIKE 'merged%'
                           AND date(t.created_at, 'localtime') = ?
                         GROUP BY COALESCE(NULLIF(ti.category, ''), i.category, 'General')
                         ORDER BY total_sales DESC
@@ -1162,15 +1165,54 @@ export function toggleStaffActive(payload, callback) {
 
 export function verifyManagerPin(pin, callback) {
     const cleanPin = String(pin || '');
-    db.all("SELECT user_id, name, pin_hash, role FROM users WHERE is_active = 1 AND role = 'manager'", [], (err, managers) => {
-        if (err) return callback(err);
-        const matched = (managers || []).find(m => verifyPinAgainstHash(cleanPin, m.pin_hash));
-        if (!matched) {
-            return callback(null, { success: false, error: 'Invalid Manager PIN.' });
+    const now = Date.now();
+
+    db.all("SELECT key, value FROM app_settings WHERE key IN ('mgr_pin_failed_attempts', 'mgr_pin_locked_until')", [], (sErr, sRows) => {
+        if (sErr) return callback(sErr);
+        const settingsMap = {};
+        (sRows || []).forEach(r => { settingsMap[r.key] = r.value; });
+
+        const lockedUntil = Number(settingsMap.mgr_pin_locked_until || 0);
+        if (lockedUntil > now) {
+            const waitSecs = Math.ceil((lockedUntil - now) / 1000);
+            return callback(null, {
+                success: false,
+                lockedUntil,
+                error: `Too many wrong Manager PIN attempts. Try again in ${waitSecs} seconds.`
+            });
         }
-        callback(null, {
-            success: true,
-            manager: { user_id: matched.user_id, name: matched.name, role: matched.role }
+
+        db.all("SELECT user_id, name, pin_hash, role FROM users WHERE is_active = 1 AND role = 'manager'", [], (err, managers) => {
+            if (err) return callback(err);
+            const matched = (managers || []).find(m => verifyPinAgainstHash(cleanPin, m.pin_hash));
+            if (matched) {
+                db.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('mgr_pin_failed_attempts', '0')");
+                db.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('mgr_pin_locked_until', '0')");
+                return callback(null, {
+                    success: true,
+                    manager: { user_id: matched.user_id, name: matched.name, role: matched.role }
+                });
+            }
+
+            const prevFails = Number(settingsMap.mgr_pin_failed_attempts || 0);
+            const nextFails = prevFails + 1;
+            if (nextFails >= MAX_PIN_ATTEMPTS) {
+                const lockExpiry = now + PIN_LOCK_MS;
+                db.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('mgr_pin_failed_attempts', '0')");
+                db.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('mgr_pin_locked_until', ?)", [String(lockExpiry)]);
+                return callback(null, {
+                    success: false,
+                    lockedUntil: lockExpiry,
+                    error: 'Too many wrong Manager PINs. Locked for 30 seconds.'
+                });
+            }
+
+            db.run("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('mgr_pin_failed_attempts', ?)", [String(nextFails)]);
+            callback(null, {
+                success: false,
+                failedAttempts: nextFails,
+                error: `Invalid Manager PIN (${nextFails}/${MAX_PIN_ATTEMPTS} attempts).`
+            });
         });
     });
 }
@@ -1476,10 +1518,11 @@ export function closeTicket(ticketId, paymentArg, callback) {
         totalsPatch = paymentArg;
     }
 
+    const nextStatus = totalsPatch?.status || 'paid';
     const sql = totalsPatch
         ? `
             UPDATE tickets
-            SET status = 'paid',
+            SET status = COALESCE(?, 'paid'),
                 payment_method = ?,
                 subtotal = COALESCE(?, subtotal),
                 tax = COALESCE(?, tax),
@@ -1491,7 +1534,7 @@ export function closeTicket(ticketId, paymentArg, callback) {
                 discount = COALESCE(?, discount),
                 service_charge = COALESCE(?, service_charge),
                 created_by = COALESCE(?, created_by),
-                cloud_synced = 0
+                cloud_synced = ?
             WHERE ticket_id = ?
         `
         : `
@@ -1502,6 +1545,7 @@ export function closeTicket(ticketId, paymentArg, callback) {
 
     const params = totalsPatch
         ? [
+            nextStatus,
             payMethod,
             totalsPatch.subtotal ?? null,
             totalsPatch.tax ?? null,
@@ -1513,6 +1557,7 @@ export function closeTicket(ticketId, paymentArg, callback) {
             totalsPatch.discount ?? null,
             totalsPatch.serviceCharge ?? null,
             totalsPatch.createdBy || totalsPatch.created_by || null,
+            nextStatus === 'paid' ? 0 : 1,
             ticketId
         ]
         : [payMethod, ticketId];
@@ -1530,7 +1575,9 @@ export function getPendingCloudSyncTickets(callback) {
         SELECT ticket_id, restaurant_id, order_type, table_number, subtotal, tax, grand_total,
                payment_method, status, total_paid, captain, created_by, created_at
         FROM tickets
-        WHERE status = 'paid' AND COALESCE(cloud_synced, 0) = 0
+        WHERE status = 'paid'
+          AND LOWER(COALESCE(payment_method, '')) NOT LIKE 'merged%'
+          AND COALESCE(cloud_synced, 0) = 0
         ORDER BY ticket_id ASC
         LIMIT 100
     `;

@@ -4,6 +4,19 @@ import { calculateBillTotals } from '../utils/taxSettings';
 
 const ipcRenderer = typeof window !== 'undefined' && window.require ? window.require('electron').ipcRenderer : null;
 
+// Menu names are often stored ALL-CAPS or all-lowercase; display them
+// Title-Cased, but leave mixed-case names (e.g. "McAloo", "BBQ Wings") as-is.
+function displayItemName(name) {
+    const s = String(name || '').trim();
+    if (!s) return s;
+    if (s === s.toUpperCase() || s === s.toLowerCase()) {
+        return s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+    }
+    return s;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export default function Cart({
     cart = [],
     orderType = 'Dine-In',
@@ -15,9 +28,12 @@ export default function Cart({
     accentText = 'text-orange-500',
     onPayAndPrint,
     onHoldAndPrintSuccess,
+    onHoldAndPrintFailure,
+    onKotPrintCancel,
+    autoPrintKot = true,
     selectedPrinter = '',
     activeTicketId = null,
-    captain = 'Captain Ramesh',
+    captain = 'Staff',
     setCaptain,
     isTableLocked = false,
     onPrintBill,
@@ -47,11 +63,16 @@ export default function Cart({
 
     const currentTableObj = tables.find(t => t.id === selectedTable);
     const tableNumber = currentTableObj ? (currentTableObj.num || String(currentTableObj.id)) : (selectedTable ? `T-${selectedTable}` : (orderType || 'Takeaway'));
+    // Display only: never show a raw UUID as the table name.
+    const displayTableNumber = UUID_RE.test(String(tableNumber).trim()) || UUID_RE.test(String(tableNumber).replace(/^T-/i, '').trim())
+        ? 'Selected'
+        : tableNumber;
     const tableSection = currentTableObj?.section || (orderType === 'Takeaway' ? 'Takeaway Counter' : 'Main Dining');
 
     const unprintedItemsCount = cart.filter(i => !i.kot_printed || i.kot_printed === 0).length;
     const hasExistingKOT = cart.some(i => i.kot_printed === 1 || i.kot_printed === true);
-    const kotSequence = hasExistingKOT ? 2 : 1;
+    const [kotSendCount, setKotSendCount] = useState(0);
+    const kotSequence = (hasExistingKOT ? 2 : 1) + kotSendCount;
 
     // Action button states mapping cashier workflow
     const hasItems = cart.length > 0;
@@ -76,7 +97,11 @@ export default function Cart({
             return;
         }
 
-        const newKotItems = cart.filter(i => !i.kot_printed || i.kot_printed === 0);
+        const newKotItems = cart
+            .filter(i => !i.kot_printed || i.kot_printed === 0)
+            .map(i => (i.qty < 0 || i.is_cancellation)
+                ? { ...i, name: `${i.name} (CANCEL ${Math.abs(i.qty)})`, price: 0, qty: Math.abs(i.qty) }
+                : i);
         if (newKotItems.length === 0) {
             alert("All items in cart have already been sent to Kitchen (No duplicate KOT).");
             return;
@@ -107,7 +132,7 @@ export default function Cart({
             totalPaid: 0,
             total_paid: 0,
             activeTicketId,
-            captain: captain || 'Captain Ramesh',
+            captain: captain || 'Staff',
             kotNumber: kotSequence
         };
 
@@ -151,13 +176,15 @@ export default function Cart({
                 items: newKotItems,
                 ticketId: effectiveTicketId,
                 activeTicketId: effectiveTicketId,
-                captain: captain || 'Captain Ramesh',
+                captain: captain || 'Staff',
                 kotNumber: kotSequence,
                 isAddOn: hasExistingKOT
             };
 
             let printKotRes;
-            if (ipcRenderer && ipcRenderer.invoke) {
+            if (!autoPrintKot) {
+                printKotRes = { success: true, message: `KOT saved (${newKotItems.length} new item${newKotItems.length === 1 ? '' : 's'}, Auto-Print KOT OFF)` };
+            } else if (ipcRenderer && ipcRenderer.invoke) {
                 printKotRes = await ipcRenderer.invoke('print-kot', printPayload, selectedPrinter || undefined, hasExistingKOT);
             } else if (window.electronAPI && window.electronAPI.printKot) {
                 printKotRes = await window.electronAPI.printKot(printPayload, selectedPrinter || undefined, hasExistingKOT);
@@ -166,12 +193,26 @@ export default function Cart({
                 printKotRes = { success: true, message: `KOT printed (${newKotItems.length} new item${newKotItems.length === 1 ? '' : 's'})` };
             }
 
+            if (printKotRes && printKotRes.success === false) {
+                if (printKotRes.cancelled && onKotPrintCancel) {
+                    onKotPrintCancel(effectiveTicketId, printKotRes);
+                } else if (onHoldAndPrintFailure) {
+                    onHoldAndPrintFailure(printKotRes.error || 'KOT print failed', effectiveTicketId);
+                }
+                return;
+            }
+
+            setKotSendCount(c => c + 1);
             if (onHoldAndPrintSuccess) {
                 onHoldAndPrintSuccess(cartData, effectiveTicketId, printKotRes);
             }
         } catch (err) {
             console.error('Error during Hold & Print KOT workflow:', err);
-            alert(`Error: ${err.message || 'Workflow error'}`);
+            if (onHoldAndPrintFailure) {
+                onHoldAndPrintFailure(err);
+            } else {
+                alert(`Error: ${err.message || 'Workflow error'}`);
+            }
         } finally {
             setIsProcessingHold(false);
         }
@@ -221,7 +262,7 @@ export default function Cart({
                                         Selected Table
                                     </span>
                                     <h3 className="text-base font-black text-gray-900 leading-tight">
-                                        Table {tableNumber.replace(/^Table\s+/i, '')} ({tableSection})
+                                        Table {displayTableNumber.replace(/^Table\s+/i, '')} ({tableSection})
                                     </h3>
                                 </div>
                                 {activeTicketId ? (
@@ -240,21 +281,10 @@ export default function Cart({
                             </div>
                         )}
 
-                        {/* Waiter / Captain Selector */}
                         {selectedTable && (
                             <div className="flex items-center justify-between text-xs pt-0.5 px-1">
-                                <span className="font-bold text-gray-500">Captain:</span>
-                                <select
-                                    value={captain}
-                                    onChange={(e) => setCaptain && setCaptain(e.target.value)}
-                                    className="bg-gray-50 border border-gray-200 rounded-lg text-xs font-semibold py-1 px-2 text-gray-800 focus:ring-1 focus:ring-orange-500"
-                                >
-                                    <option value="Captain Ramesh">Captain Ramesh</option>
-                                    <option value="Captain Suresh">Captain Suresh</option>
-                                    <option value="Captain Priya">Captain Priya</option>
-                                    <option value="Captain Rajesh">Captain Rajesh</option>
-                                    <option value="Cashier / Self">Cashier / Self</option>
-                                </select>
+                                <span className="font-bold text-gray-500">Staff:</span>
+                                <span className="font-semibold text-gray-800">{captain || 'Staff'}</span>
                             </div>
                         )}
                     </div>
@@ -352,7 +382,7 @@ export default function Cart({
                                             {(order.items || []).map((it, idx) => (
                                                 <div key={idx} className="flex items-center justify-between text-xs">
                                                     <span className="font-bold text-gray-800">
-                                                        {it.qty}x {it.name}
+                                                        {it.qty}x {displayItemName(it.name)}
                                                     </span>
                                                     <span className="text-gray-500 font-semibold">
                                                         ₹{(Number(it.price || 0) * Number(it.qty || 1)).toFixed(2)}
@@ -425,20 +455,27 @@ export default function Cart({
                     <div className="space-y-2.5">
                         {cart.map((item, index) => {
                             const isSent = Boolean(item.kot_printed === 1 || item.kot_printed === true);
+                            const isCancel = Boolean(item.is_cancellation || item.qty < 0);
                             return (
                                 <div
                                     key={item.cartKey || item.ticket_item_id || `${item.id}-${item.kot_printed}-${index}`}
                                     className={`flex justify-between items-center p-2.5 rounded-xl border transition-all ${isSent
                                         ? 'bg-emerald-50/40 border-emerald-200 text-gray-800'
-                                        : 'bg-amber-50/50 border-amber-300 shadow-2xs text-gray-900'
+                                        : isCancel
+                                            ? 'bg-rose-50/60 border-rose-300 shadow-2xs text-gray-900'
+                                            : 'bg-amber-50/50 border-amber-300 shadow-2xs text-gray-900'
                                     }`}
                                 >
                                     <div className="flex-1 pr-2">
                                         <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-                                            <h4 className="text-sm font-bold leading-tight">{item.name}</h4>
+                                            <h4 className="text-sm font-bold leading-tight">{displayItemName(item.name)}</h4>
                                             {isSent ? (
                                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300">
                                                     ✓ Sent (KOT)
+                                                </span>
+                                            ) : isCancel ? (
+                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-300 animate-pulse">
+                                                    ⏳ Cancel {Math.abs(item.qty)} KOT (unsent)
                                                 </span>
                                             ) : (
                                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 animate-pulse">
@@ -454,7 +491,7 @@ export default function Cart({
                                                 type="button"
                                                 disabled={isTableLocked}
                                                 onClick={() => updateQty && updateQty(item, -1, index)}
-                                                className="w-7 h-7 flex items-center justify-center bg-gray-50 rounded-md text-gray-900 font-bold hover:bg-gray-200 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                                className="w-7 h-7 flex items-center justify-center bg-gray-50 rounded-md text-gray-900 font-bold hover:bg-gray-200 transition-colors cursor-pointer disabled:bg-gray-200 disabled:text-gray-600 disabled:cursor-not-allowed"
                                             >
                                                 -
                                             </button>
@@ -463,7 +500,7 @@ export default function Cart({
                                                 type="button"
                                                 disabled={isTableLocked}
                                                 onClick={() => updateQty && updateQty(item, 1, index)}
-                                                className="w-7 h-7 flex items-center justify-center bg-gray-50 rounded-md text-gray-900 font-bold hover:bg-gray-200 transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                                className="w-7 h-7 flex items-center justify-center bg-gray-50 rounded-md text-gray-900 font-bold hover:bg-gray-200 transition-colors cursor-pointer disabled:bg-gray-200 disabled:text-gray-600 disabled:cursor-not-allowed"
                                             >
                                                 +
                                             </button>
@@ -527,7 +564,7 @@ export default function Cart({
                             className={`w-full py-3 text-sm font-black rounded-xl transition-all flex items-center justify-center gap-2 ${
                                 isKotPrimary
                                     ? 'bg-orange-500 hover:bg-orange-600 text-white shadow-md ring-2 ring-orange-300 cursor-pointer animate-pulse-subtle'
-                                    : 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed opacity-60'
+                                    : 'bg-gray-200 text-gray-600 border border-gray-300 cursor-not-allowed'
                             }`}
                             title={isKotPrimary ? 'Send new items to Kitchen (KOT)' : 'No unsent items in cart'}
                         >
@@ -547,7 +584,7 @@ export default function Cart({
                                 className={`py-2.5 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
                                     isPrintPrimary
                                         ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-md ring-2 ring-blue-300 font-black cursor-pointer'
-                                        : 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed opacity-60'
+                                        : 'bg-gray-200 text-gray-600 border border-gray-300 cursor-not-allowed'
                                 }`}
                                 title={isPrintPrimary ? 'Print bill check for customer' : 'Send KOT first before printing bill'}
                             >
@@ -562,7 +599,7 @@ export default function Cart({
                                 className={`py-2.5 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 ${
                                     isSettlePrimary
                                         ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-md ring-2 ring-emerald-300 font-black cursor-pointer'
-                                        : 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed opacity-60'
+                                        : 'bg-gray-200 text-gray-600 border border-gray-300 cursor-not-allowed'
                                 }`}
                                 title={isSettlePrimary ? 'Settle payment' : 'Print bill before settling'}
                             >
@@ -581,7 +618,7 @@ export default function Cart({
                             className={`w-full py-2.5 text-xs font-black rounded-xl transition-all flex items-center justify-center gap-1.5 ${
                                 isKotPrimary
                                     ? 'bg-orange-500 hover:bg-orange-600 text-white shadow-md ring-2 ring-orange-300 cursor-pointer animate-pulse-subtle'
-                                    : 'bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed opacity-60'
+                                    : 'bg-gray-200 text-gray-600 border border-gray-300 cursor-not-allowed'
                             }`}
                             title={isKotPrimary ? 'Send Takeaway items to Kitchen (KOT)' : 'No new items to send to Kitchen'}
                         >
@@ -597,7 +634,7 @@ export default function Cart({
                             type="button"
                             onClick={onOpenSplitModal}
                             disabled={cart.length === 0}
-                            className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-black rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                            className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-white text-sm font-black rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
                         >
                             💳 Pay & Settle Order
                         </button>

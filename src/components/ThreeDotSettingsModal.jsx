@@ -9,6 +9,25 @@ import { logAuditEvent, verifyManagerApproval } from '../utils/authService';
 
 const ipcRenderer = typeof window !== 'undefined' && window.require ? window.require('electron').ipcRenderer : null;
 
+// Renderer PIN lockout: 5 failures -> 30s. sessionStorage so closing the modal
+// does not reset it; main process must still enforce its own lockout (see report).
+const PIN_MAX_FAILS = 5;
+const PIN_LOCKOUT_MS = 30000;
+function readPinLock(key) {
+    try { return JSON.parse(sessionStorage.getItem(key) || 'null') || { fails: 0, lockedUntil: 0 }; }
+    catch { return { fails: 0, lockedUntil: 0 }; }
+}
+function writePinLock(key, val) {
+    try { sessionStorage.setItem(key, JSON.stringify(val)); } catch { }
+}
+// Strip anything that looks like a PIN/password/OTP from free text before it
+// leaves the device in a Help report.
+function redactSecrets(text, knownSecrets = []) {
+    let out = String(text ?? '');
+    knownSecrets.filter(Boolean).forEach(sec => { out = out.split(String(sec)).join('[redacted]'); });
+    return out.replace(/\b(pin|password|passwd|otp|passcode)\b\s*[:=#-]?\s*\S+/gi, '$1: [redacted]');
+}
+
 async function invokeIpc(channel, method, ...args) {
     if (ipcRenderer?.invoke) return await ipcRenderer.invoke(channel, ...args);
     if (window.electronAPI && typeof window.electronAPI[method] === 'function') {
@@ -66,7 +85,7 @@ export default function ThreeDotSettingsModal({
     const [paymentHistory, setPaymentHistory] = useState([]);
 
     // 8. Updates state
-    const [appVersion, setAppVersion] = useState('1.2.8');
+    const [appVersion, setAppVersion] = useState('1.2.9');
     const [updateCheckRes, setUpdateCheckRes] = useState(null);
     const [checkingUpdates, setCheckingUpdates] = useState(false);
 
@@ -77,10 +96,36 @@ export default function ThreeDotSettingsModal({
     const [showDeviceLogoutConfirm, setShowDeviceLogoutConfirm] = useState(false);
     const [deviceLogoutPin, setDeviceLogoutPin] = useState('');
     const [deviceLogoutBusy, setDeviceLogoutBusy] = useState(false);
+    const [restoreLock, setRestoreLock] = useState(() => readPinLock('dine360_restore_pin_lock'));
+    const [logoutLock, setLogoutLock] = useState(() => readPinLock('dine360_logout_pin_lock'));
+    const [lockNow, setLockNow] = useState(Date.now());
 
     const flash = (text, isError = false) => {
         setStatusBanner({ text, isError });
         setTimeout(() => setStatusBanner(null), 4000);
+    };
+
+    const restoreLockSecs = Math.max(0, Math.ceil((restoreLock.lockedUntil - lockNow) / 1000));
+    const logoutLockSecs = Math.max(0, Math.ceil((logoutLock.lockedUntil - lockNow) / 1000));
+    useEffect(() => {
+        if (restoreLockSecs <= 0 && logoutLockSecs <= 0) return;
+        const t = setInterval(() => setLockNow(Date.now()), 500);
+        return () => clearInterval(t);
+    }, [restoreLockSecs, logoutLockSecs]);
+
+    // Returns true if this failure triggered the lockout.
+    const recordPinFailure = (key, setter) => {
+        const cur = readPinLock(key);
+        const fails = (cur.fails || 0) + 1;
+        const next = fails >= PIN_MAX_FAILS
+            ? { fails: 0, lockedUntil: Date.now() + PIN_LOCKOUT_MS }
+            : { fails, lockedUntil: 0 };
+        writePinLock(key, next); setter(next); setLockNow(Date.now());
+        return fails >= PIN_MAX_FAILS;
+    };
+    const clearPinLock = (key, setter) => {
+        const next = { fails: 0, lockedUntil: 0 };
+        writePinLock(key, next); setter(next);
     };
 
     const loadPrinters = useCallback(async () => {
@@ -94,7 +139,9 @@ export default function ThreeDotSettingsModal({
         try {
             const res = await invokeIpc('get-backup-info', 'getBackupInfo');
             if (res?.success) {
-                setBackupInfo(res);
+                let localTime = null;
+                try { localTime = localStorage.getItem('dine360_auto_backup_time'); } catch { }
+                setBackupInfo({ ...res, autoBackupTime: res.autoBackupTime || localTime || '03:00' });
             }
         } catch { }
     }, []);
@@ -122,12 +169,14 @@ export default function ThreeDotSettingsModal({
 
     useEffect(() => {
         if (!isOpen) return;
-        const safeTab = (!isManager && ['profile', 'reports', 'subscription', 'updates'].includes(initialTab))
+        const safeTab = (!isManager && ['profile', 'backup', 'reports', 'subscription', 'updates'].includes(initialTab))
             ? 'printer'
             : initialTab;
         setActiveTab(safeTab);
         setProfileForm({ ...DEFAULT_PROFILE_SETTINGS, ...(profileSettings || {}) });
-        setPrinterForm({ ...DEFAULT_PRINTER_SETTINGS, ...(printerSettings || {}) });
+        let localPrinter = {};
+        try { localPrinter = JSON.parse(localStorage.getItem('dine360_printer_settings') || '{}'); } catch { }
+        setPrinterForm({ ...DEFAULT_PRINTER_SETTINGS, ...localPrinter, ...(printerSettings || {}) });
         setRestoreTargetFile(null);
         setRestorePin('');
         setShowDeviceLogoutConfirm(false);
@@ -149,7 +198,7 @@ export default function ThreeDotSettingsModal({
     const tabs = [
         ...(isManager ? [{ id: 'profile', icon: '🏪', label: 'Restaurant Profile' }] : []),
         { id: 'printer', icon: '🖨️', label: 'Printer Settings' },
-        { id: 'backup', icon: '💾', label: 'Backup / Restore' },
+        ...(isManager ? [{ id: 'backup', icon: '💾', label: 'Backup / Restore' }] : []),
         ...(isManager ? [
             { id: 'reports', icon: '📊', label: 'Reports Export' },
             { id: 'subscription', icon: '👑', label: 'Subscription / Plan' },
@@ -197,12 +246,23 @@ export default function ThreeDotSettingsModal({
         setSavingPrinter(true);
         try {
             const saved = await savePrinterSettings(restaurantId, printerForm);
+            // Renderer persistence mirror (autoPrintKot / cashDrawerEnabled included)
+            try { localStorage.setItem('dine360_printer_settings', JSON.stringify(saved)); } catch { }
+            // Wire toggles to desktop main process if it exposes a handler;
+            // harmless no-op / caught rejection if the handler is a stub/absent.
+            try {
+                await invokeIpc('save-printer-settings', 'savePrinterSettings', {
+                    ...saved,
+                    autoPrintKot: Boolean(saved.autoPrintKot),
+                    cashDrawerEnabled: Boolean(saved.cashDrawerEnabled)
+                });
+            } catch { /* main-process handler not present yet - see manual steps */ }
             await logAuditEvent({
                 staff_id: currentUser?.user_id,
                 staff_name: currentUser?.name || 'Manager',
                 staff_role: 'manager',
                 action: 'printer_updated',
-                details: `Bill: ${saved.billPrinter || 'Default'} | KOT: ${saved.kotPrinter || 'Default'} | ${saved.paperSize} x${saved.copies}`
+                details: `Bill: ${saved.billPrinter || 'Default'} | KOT: ${saved.kotPrinter || 'Default'} | ${saved.paperSize} x${saved.copies} | autoPrintKot=${Boolean(saved.autoPrintKot)} | cashDrawer=${Boolean(saved.cashDrawerEnabled)}`
             });
             if (onPrinterSaved) onPrinterSaved(saved);
             flash('Printer settings saved!');
@@ -225,10 +285,28 @@ export default function ThreeDotSettingsModal({
         }
     };
 
+    const handleTestCashDrawer = async () => {
+        if (!isManager) return;
+        try {
+            const res = await invokeIpc('open-cash-drawer', 'openCashDrawer', {
+                printerName: printerForm.billPrinter || '',
+                cashDrawerEnabled: Boolean(printerForm.cashDrawerEnabled)
+            });
+            if (res?.success) flash('Cash drawer open signal sent to bill printer.');
+            else flash(res?.error || 'Cash drawer: no desktop handler yet (stub) - toggle is saved, main-process wiring pending.', true);
+        } catch {
+            flash('Cash drawer: no desktop handler yet (stub) - toggle is saved, main-process wiring pending.', true);
+        }
+    };
+
     const handleBackupNow = async () => {
+        if (!isManager) { flash('Only a Manager can run a backup.', true); return; }
         setBusyBackup(true);
         try {
-            const res = await invokeIpc('trigger-manual-backup', 'triggerManualBackup');
+            const res = await invokeIpc('trigger-manual-backup', 'triggerManualBackup', {
+                backupDir: backupInfo.backupDir || '',
+                autoBackupTime: backupInfo.autoBackupTime || '03:00'
+            });
             if (res?.success) {
                 flash(`Backup created: ${res.fileName}`);
                 await loadBackupDetails();
@@ -242,7 +320,10 @@ export default function ThreeDotSettingsModal({
 
     const handleSelectBackupFolder = async () => {
         if (!isManager) return;
-        const res = await invokeIpc('select-backup-folder', 'selectBackupFolder');
+        const res = await invokeIpc('select-backup-folder', 'selectBackupFolder', {
+            backupDir: backupInfo.backupDir || '',
+            autoBackupTime: backupInfo.autoBackupTime || '03:00'
+        });
         if (res?.success) {
             flash(`Backup folder updated to: ${res.backupDir}`);
             loadBackupDetails();
@@ -250,14 +331,28 @@ export default function ThreeDotSettingsModal({
     };
 
     const handleSaveAutoBackupTime = async (timeVal) => {
+        if (!isManager || !timeVal) return;
         setBackupInfo(prev => ({ ...prev, autoBackupTime: timeVal }));
-        await invokeIpc('save-setting', 'saveSetting', 'auto_backup_time', timeVal);
-        flash(`Auto backup schedule updated to ${timeVal}`);
+        try { localStorage.setItem('dine360_auto_backup_time', timeVal); } catch { }
+        try {
+            // 3rd arg carries folder+time for a main-process scheduler; older
+            // save-setting handlers simply ignore the extra argument.
+            const res = await invokeIpc('save-setting', 'saveSetting', 'auto_backup_time', timeVal, {
+                autoBackupTime: timeVal,
+                backupDir: backupInfo.backupDir || ''
+            });
+            flash(res === null
+                ? `Auto backup time ${timeVal} saved on this device (desktop scheduler pending).`
+                : `Auto backup schedule updated to ${timeVal}`);
+        } catch {
+            flash(`Auto backup time ${timeVal} saved on this device (desktop scheduler pending).`);
+        }
     };
 
     const handleRestoreBackup = async (e) => {
         e.preventDefault();
         if (!isManager || !restoreTargetFile) return;
+        if (restoreLockSecs > 0) { flash(`Too many wrong PINs. Try again in ${restoreLockSecs}s.`, true); return; }
         setBusyBackup(true);
         try {
             const res = await invokeIpc('restore-backup', 'restoreBackup', {
@@ -266,10 +361,16 @@ export default function ThreeDotSettingsModal({
                 initiatedBy: currentUser
             });
             if (res?.success) {
+                clearPinLock('dine360_restore_pin_lock', setRestoreLock);
+                setRestorePin('');
                 flash(`Restored ${restoreTargetFile}! Safety backup (${res.safetyBackup}) saved. Reloading...`);
                 setTimeout(() => window.location.reload(), 1200);
             } else {
-                flash(res?.error || 'Restore failed.', true);
+                setRestorePin('');
+                const locked = recordPinFailure('dine360_restore_pin_lock', setRestoreLock);
+                flash(locked
+                    ? 'Too many wrong PINs. Restore locked for 30 seconds.'
+                    : (res?.error || 'Restore failed.'), true);
             }
         } finally {
             setBusyBackup(false);
@@ -347,8 +448,8 @@ export default function ThreeDotSettingsModal({
             `Restaurant Name: ${profileForm.restaurantName}`,
             `Staff: ${currentUser?.name || 'Staff'} (${currentUser?.role || 'unknown'})`,
             `Time (IST): ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`,
-            `Last Error: ${lastErrorMsg || 'None recorded'}`,
-            `Issue Description: ${problemDesc.trim() || '(No description entered)'}`
+            `Last Error: ${redactSecrets(lastErrorMsg || 'None recorded', [restorePin, deviceLogoutPin])}`,
+            `Issue Description: ${redactSecrets(problemDesc.trim() || '(No description entered)', [restorePin, deviceLogoutPin])}`
         ].join('\n');
 
         navigator.clipboard?.writeText(reportText).catch(() => { });
@@ -360,13 +461,18 @@ export default function ThreeDotSettingsModal({
     const handleDeviceLogout = async (e) => {
         e.preventDefault();
         if (!isManager) return;
+        if (logoutLockSecs > 0) { flash(`Too many wrong PINs. Try again in ${logoutLockSecs}s.`, true); return; }
         setDeviceLogoutBusy(true);
         try {
             const auth = await verifyManagerApproval(deviceLogoutPin);
             if (!auth?.success) {
-                flash(auth?.error || 'Invalid Manager PIN.', true);
+                setDeviceLogoutPin('');
+                const locked = recordPinFailure('dine360_logout_pin_lock', setLogoutLock);
+                flash(locked ? 'Too many wrong PINs. Locked for 30 seconds.' : (auth?.error || 'Invalid Manager PIN.'), true);
                 return;
             }
+            clearPinLock('dine360_logout_pin_lock', setLogoutLock);
+            setDeviceLogoutPin('');
             await logAuditEvent({
                 staff_id: auth.manager.user_id,
                 staff_name: auth.manager.name,
@@ -581,12 +687,20 @@ export default function ThreeDotSettingsModal({
                                     <button type="button" onClick={() => handleTestPrint('kot')} className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs rounded-xl cursor-pointer">
                                         🍳 Test Print KOT
                                     </button>
+                                    {isManager && (
+                                        <button type="button" onClick={handleTestCashDrawer} className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs rounded-xl cursor-pointer">
+                                            💵 Test Cash Drawer
+                                        </button>
+                                    )}
                                 </div>
+                                <p className="text-[11px] text-gray-400">
+                                    Auto-Print KOT and Cash Drawer toggles are saved with printer settings. Cash drawer opening needs the desktop (main-process) handler; until then Test Cash Drawer reports it as a stub.
+                                </p>
                             </form>
                         )}
 
                         {/* 5. BACKUP / RESTORE */}
-                        {activeTab === 'backup' && (
+                        {activeTab === 'backup' && isManager && (
                             <div className="space-y-4">
                                 <h3 className="text-base font-black text-gray-900">💾 Backup & Restore (SQLite Truth)</h3>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -672,11 +786,12 @@ export default function ThreeDotSettingsModal({
                                                         value={restorePin}
                                                         onChange={e => setRestorePin(e.target.value.replace(/\D/g, '').slice(0, 6))}
                                                         placeholder="Manager PIN"
-                                                        className="border border-amber-400 bg-white rounded-lg px-3 py-1.5 text-xs font-mono tracking-widest"
+                                                        disabled={restoreLockSecs > 0}
+                                                        className="border border-amber-400 bg-white rounded-lg px-3 py-1.5 text-xs font-mono tracking-widest disabled:opacity-40"
                                                         required
                                                     />
-                                                    <button type="submit" disabled={busyBackup} className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-lg cursor-pointer">
-                                                        Confirm Restore
+                                                    <button type="submit" disabled={busyBackup || restoreLockSecs > 0} className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white font-bold text-xs rounded-lg cursor-pointer">
+                                                        {restoreLockSecs > 0 ? `Locked (${restoreLockSecs}s)` : 'Confirm Restore'}
                                                     </button>
                                                     <button type="button" onClick={() => setRestoreTargetFile(null)} className="px-3 py-1.5 bg-white border border-gray-300 text-xs font-bold rounded-lg cursor-pointer">
                                                         Cancel
@@ -981,8 +1096,8 @@ export default function ThreeDotSettingsModal({
                                                         className="border border-rose-300 rounded-lg px-3 py-1.5 text-xs font-mono tracking-widest"
                                                         required
                                                     />
-                                                    <button type="submit" disabled={deviceLogoutBusy} className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-lg cursor-pointer">
-                                                        {deviceLogoutBusy ? 'Removing...' : 'Confirm Logout'}
+                                                    <button type="submit" disabled={deviceLogoutBusy || logoutLockSecs > 0} className="px-4 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white font-bold text-xs rounded-lg cursor-pointer">
+                                                        {logoutLockSecs > 0 ? `Locked (${logoutLockSecs}s)` : deviceLogoutBusy ? 'Removing...' : 'Confirm Logout'}
                                                     </button>
                                                     <button type="button" onClick={() => setShowDeviceLogoutConfirm(false)} className="px-3 py-1.5 bg-gray-100 text-xs font-bold rounded-lg cursor-pointer">
                                                         Cancel

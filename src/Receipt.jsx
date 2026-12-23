@@ -15,22 +15,56 @@ export default function Receipt({ ticket }) {
         sgstRate = 2.5,
         cgst = 0,
         sgst = 0,
+        tax = 0,
+        totalTax = 0,
         serviceCharge = 0,
         roundOff = 0,
         grandTotal = 0,
         restaurantName = 'Dine360 POS',
         restaurantAddress = '',
         restaurantPhone = '',
-        gstin = '',
-        fssai = '',
-        logoDataUrl = '',
+        gstin: gstinProp = '',
+        fssai: fssaiProp = '',
+        logoDataUrl: logoProp = '',
         billFooter = 'Thank you for dining with us! Please visit again',
         currency = '₹',
         paperSize = '80mm',
         tableNumber = '',
         captain = '',
+        cashier = '',
+        cashierName = '',
+        manager = '',
+        managerName = '',
+        staffName = '',
+        servedBy = '',
         paymentMethod = 'Cash'
     } = ticket;
+
+    // Profile/settings may arrive flat on the ticket (current POS) or nested
+    // under profile/settings/restaurantProfile; render each only if present.
+    const profile = ticket.profile || ticket.settings || ticket.restaurantProfile || ticket.profileSettings || {};
+    const gstin = gstinProp || profile.gstin || profile.gstIn || profile.gst_number || '';
+    const fssai = fssaiProp || profile.fssai || profile.fssaiNumber || profile.fssai_number || '';
+    const logoDataUrl = logoProp || profile.logoDataUrl || profile.logo_url || profile.logo || '';
+
+    // Staff line: cashier/manager name when known; the old "CAPT:" captain
+    // label is gone (captain, if that is all we have, shows as Served By).
+    const staffDisplay = cashierName || cashier
+        ? { label: 'CASHIER', name: cashierName || cashier }
+        : managerName || manager
+            ? { label: 'MANAGER', name: managerName || manager }
+            : staffName || servedBy
+                ? { label: 'STAFF', name: staffName || servedBy }
+                : captain
+                    ? { label: 'SERVED BY', name: captain }
+                    : null;
+
+    // CGST/SGST lines whenever tax is present, even if only a combined
+    // tax total was passed (split it evenly).
+    const combinedTax = Number(totalTax) || Number(tax) || 0;
+    const displayCgst = Number(cgst) > 0 ? Number(cgst) : (Number(sgst) > 0 ? 0 : combinedTax / 2);
+    const displaySgst = Number(sgst) > 0 ? Number(sgst) : (Number(cgst) > 0 ? 0 : combinedTax / 2);
+    const hasTax = displayCgst > 0 || displaySgst > 0;
 
     const formattedDate = (() => {
         try {
@@ -75,10 +109,10 @@ export default function Receipt({ ticket }) {
                     <span>TICKET {displayTicketNo}</span>
                     <span>{orderType.toUpperCase()}</span>
                 </div>
-                {tableNumber && (
+                {(tableNumber || staffDisplay) && (
                     <div className="flex justify-between font-bold text-black">
-                        <span>TABLE: {tableNumber}</span>
-                        {captain && <span className="text-[10px]">CAPT: {captain}</span>}
+                        <span>{tableNumber ? `TABLE: ${tableNumber}` : ''}</span>
+                        {staffDisplay && <span className="text-[10px]">{staffDisplay.label}: {staffDisplay.name}</span>}
                     </div>
                 )}
                 <div className="flex justify-between text-[10px] text-gray-600">
@@ -110,8 +144,8 @@ export default function Receipt({ ticket }) {
                         <div key={idx} className="space-y-0.5">
                             <div className="font-bold text-[11px] truncate">{item.name}</div>
                             <div className="flex justify-between text-[10px] text-gray-800">
-                                <span>{item.qty} x ₹{item.price}</span>
-                                <span className="font-semibold">₹{itemTotal}</span>
+                                <span>{item.qty} x {currency}{item.price}</span>
+                                <span className="font-semibold">{currency}{itemTotal}</span>
                             </div>
                         </div>
                     );
@@ -122,36 +156,36 @@ export default function Receipt({ ticket }) {
             <div className="space-y-1 text-[11px] pt-1">
                 <div className="flex justify-between">
                     <span>Subtotal:</span>
-                    <span>₹{Number(subtotal).toFixed(2)}</span>
+                    <span>{currency}{Number(subtotal).toFixed(2)}</span>
                 </div>
                 {Number(discount) > 0 && (
                     <div className="flex justify-between text-[10px] text-gray-800">
                         <span>Discount:</span>
-                        <span>-₹{Number(discount).toFixed(2)}</span>
+                        <span>-{currency}{Number(discount).toFixed(2)}</span>
                     </div>
                 )}
-                {(Number(cgst) > 0 || Number(sgst) > 0) && (
+                {hasTax && (
                     <>
                         <div className="flex justify-between text-[10px] text-gray-700">
                             <span>CGST ({Number(cgstRate)}%):</span>
-                            <span>₹{Number(cgst).toFixed(2)}</span>
+                            <span>{currency}{displayCgst.toFixed(2)}</span>
                         </div>
                         <div className="flex justify-between text-[10px] text-gray-700">
                             <span>SGST ({Number(sgstRate)}%):</span>
-                            <span>₹{Number(sgst).toFixed(2)}</span>
+                            <span>{currency}{displaySgst.toFixed(2)}</span>
                         </div>
                     </>
                 )}
                 {Number(serviceCharge) > 0 && (
                     <div className="flex justify-between text-[10px] text-gray-700">
                         <span>Service Charge:</span>
-                        <span>₹{Number(serviceCharge).toFixed(2)}</span>
+                        <span>{currency}{Number(serviceCharge).toFixed(2)}</span>
                     </div>
                 )}
                 {Number(roundOff) !== 0 && (
                     <div className="flex justify-between text-[10px] text-gray-700">
                         <span>Round-Off:</span>
-                        <span>{Number(roundOff) > 0 ? `+₹${Number(roundOff).toFixed(2)}` : `-₹${Math.abs(Number(roundOff)).toFixed(2)}`}</span>
+                        <span>{Number(roundOff) > 0 ? `+${currency}${Number(roundOff).toFixed(2)}` : `-${currency}${Math.abs(Number(roundOff)).toFixed(2)}`}</span>
                     </div>
                 )}
                 <div className="text-center font-bold text-[10px] my-1">
@@ -159,7 +193,7 @@ export default function Receipt({ ticket }) {
                 </div>
                 <div className="flex justify-between font-extrabold text-sm border-t border-b border-black py-1">
                     <span>GRAND TOTAL:</span>
-                    <span>₹{Number(grandTotal).toFixed(2)}</span>
+                    <span>{currency}{Number(grandTotal).toFixed(2)}</span>
                 </div>
             </div>
 

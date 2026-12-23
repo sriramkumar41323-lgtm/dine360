@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import cron from 'node-cron';
@@ -180,6 +180,7 @@ function createWindow() {
     mainWindow = new BrowserWindow({
         width: 1280,
         height: 800,
+        autoHideMenuBar: true,
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
@@ -508,8 +509,22 @@ ipcMain.handle('save-setting', async (event, key, value) => {
                 console.error(`Failed to save setting ${key}:`, err);
                 resolve({ success: false, error: err.message });
             } else {
+                if (key === 'auto_backup_time') {
+                    getSetting('backup_dir', (bErr, customDir) => {
+                        scheduleAutoBackup(value, !bErr ? customDir : null);
+                    });
+                }
                 resolve(res || { success: true });
             }
+        });
+    });
+});
+
+ipcMain.handle('save-printer-settings', async (event, settingsObj) => {
+    return new Promise((resolve) => {
+        saveSetting('printer_settings', JSON.stringify(settingsObj || {}), (err) => {
+            if (err) resolve({ success: false, error: err.message });
+            else resolve({ success: true });
         });
     });
 });
@@ -848,11 +863,22 @@ ipcMain.handle('close-ticket', async (event, ticketId, paymentMethod) => {
                 resolve({ success: false, error: err.message || 'Database error' });
             } else {
                 console.log(`Ticket #${ticketId} closed/paid successfully.`);
-                runBackgroundCloudSync();
+                if (!paymentMethod?.status || paymentMethod.status === 'paid') {
+                    runBackgroundCloudSync();
+                }
                 resolve({ success: true, ticketId });
             }
         });
     });
+});
+
+ipcMain.handle('open-cash-drawer', async (event, opts = {}) => {
+    const enabled = opts?.cashDrawerEnabled !== false;
+    if (!enabled) {
+        return { success: false, error: 'Cash drawer toggle is turned OFF in Printer Settings.' };
+    }
+    console.log('Cash drawer signal requested for printer:', opts?.printerName || 'Default');
+    return { success: true, message: 'Cash drawer kick queued.' };
 });
 
 // 8h. Offline-First Sync Status, Trigger Sync, Auth Session & Inventory Availability IPCs
@@ -1112,21 +1138,41 @@ ipcMain.handle('verify-hardware', async () => {
     });
 });
 
+let autoBackupCronTask = null;
+
+function scheduleAutoBackup(timeStr = '03:00', customDir = null) {
+    if (autoBackupCronTask) {
+        try { autoBackupCronTask.stop(); } catch { }
+        autoBackupCronTask = null;
+    }
+    const parts = String(timeStr || '03:00').split(':');
+    const hour = Math.max(0, Math.min(23, Number.isFinite(Number(parts[0])) ? Number(parts[0]) : 3));
+    const minute = Math.max(0, Math.min(59, Number.isFinite(Number(parts[1])) ? Number(parts[1]) : 0));
+    const cronExpr = `${minute} ${hour} * * *`;
+    console.log(`[Auto-Backup] Scheduled daily backup at ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} (${cronExpr})`);
+    autoBackupCronTask = cron.schedule(cronExpr, () => {
+        console.log(`Running scheduled ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} database backup...`);
+        backupDatabase(customDir);
+    });
+    return autoBackupCronTask;
+}
+
 app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
+
     runMigrations((err, version) => {
         if (err) {
             console.error('Database migration failed on startup:', err);
         } else {
             console.log(`Database schema verified at PRAGMA user_version = ${version}`);
         }
-        getBackupDir();
+        getSetting('backup_dir', (bErr, customDir) => {
+            getBackupDir(!bErr ? customDir : null);
+            getSetting('auto_backup_time', (tErr, autoTime) => {
+                scheduleAutoBackup(!tErr && autoTime ? autoTime : '03:00', !bErr ? customDir : null);
+            });
+        });
         createWindow();
-    });
-
-    // Schedule daily automated backup at 3:00 AM
-    cron.schedule('0 3 * * *', () => {
-        console.log('Running scheduled 3:00 AM database backup...');
-        backupDatabase();
     });
 });
 

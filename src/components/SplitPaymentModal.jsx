@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { calculateBillTotals } from '../utils/taxSettings';
+import { verifyManagerApproval } from '../utils/authService';
 
 export default function SplitPaymentModal({
     isOpen,
@@ -13,6 +14,9 @@ export default function SplitPaymentModal({
     taxSettings = null,
     activeTicketId = null,
     captain = '',
+    // POS must pass currentUser={{ name, role: 'cashier' | 'manager', user_id }}
+    // for the cashier-discount manager-PIN gate below to activate.
+    currentUser = null,
     onConfirmSettle
 }) {
     const [discountMode, setDiscountMode] = useState('amt'); // 'amt' | 'pct'
@@ -47,23 +51,87 @@ export default function SplitPaymentModal({
     const [tipAmount, setTipAmount] = useState('');
     const [selectedCaptain, setSelectedCaptain] = useState(captain || 'Captain Ramesh');
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [managerPin, setManagerPin] = useState('');
+    const [discountApprovedFor, setDiscountApprovedFor] = useState(null); // discount ₹ amount approved
+    const [discountApprovedBy, setDiscountApprovedBy] = useState('');
+    const [approvalError, setApprovalError] = useState('');
+
+    const needsManagerApproval = Boolean(currentUser) && currentUser?.role !== 'manager' && discountAmount > 0;
+    const discountApproved = !needsManagerApproval || discountApprovedFor === discountAmount;
+
+    // Latest tender values + previous total, so a discount/total change can
+    // rebalance the tenders the cashier already entered instead of wiping
+    // them back to 100% cash.
+    const tendersRef = useRef({ cash: '', upi: '', card: '', other: '' });
+    tendersRef.current = { cash: cashAmount, upi: upiAmount, card: cardAmount, other: otherAmount };
+    const prevTotalRef = useRef(null);
 
     useEffect(() => {
         if (isOpen) {
             setDiscountInput('');
             setDiscountMode('amt');
             setSelectedCaptain(captain || 'Captain Ramesh');
-        }
-    }, [isOpen, captain]);
-
-    useEffect(() => {
-        if (isOpen) {
-            setCashAmount(String(totalDue));
+            setCashAmount('');
             setUpiAmount('');
             setCardAmount('');
             setOtherAmount('');
             setTipAmount('');
+            setManagerPin('');
+            setDiscountApprovedFor(null);
+            setDiscountApprovedBy('');
+            setApprovalError('');
+            prevTotalRef.current = null;
         }
+    }, [isOpen, captain]);
+
+    useEffect(() => {
+        if (!isOpen) return;
+        const fmt = (n) => String(Math.round(n * 100) / 100);
+        const cur = {
+            cash: parseFloat(tendersRef.current.cash) || 0,
+            upi: parseFloat(tendersRef.current.upi) || 0,
+            card: parseFloat(tendersRef.current.card) || 0,
+            other: parseFloat(tendersRef.current.other) || 0
+        };
+        const tendered = cur.cash + cur.upi + cur.card + cur.other;
+        const prevTotal = prevTotalRef.current;
+        prevTotalRef.current = totalDue;
+
+        if (prevTotal === null || tendered === 0) {
+            // Fresh open (or everything cleared): default to full cash.
+            setCashAmount(fmt(totalDue));
+            if (prevTotal === null) {
+                setUpiAmount('');
+                setCardAmount('');
+                setOtherAmount('');
+            }
+            return;
+        }
+        if (prevTotal === totalDue) return;
+
+        if (tendered > totalDue) {
+            // Total dropped (e.g. discount added): take the excess off cash
+            // first (it is the change-able tender), then other/card/upi,
+            // preserving the split the cashier entered.
+            let excess = tendered - totalDue;
+            const next = { ...cur };
+            for (const key of ['cash', 'other', 'card', 'upi']) {
+                const cut = Math.min(next[key], excess);
+                next[key] -= cut;
+                excess -= cut;
+                if (excess <= 0.005) break;
+            }
+            setCashAmount(next.cash > 0 ? fmt(next.cash) : '');
+            setUpiAmount(next.upi > 0 ? fmt(next.upi) : '');
+            setCardAmount(next.card > 0 ? fmt(next.card) : '');
+            setOtherAmount(next.other > 0 ? fmt(next.other) : '');
+        } else if (tendered < totalDue && tendered >= prevTotal - 0.005) {
+            // Was fully paid and total rose (discount removed/reduced):
+            // add only the difference to cash, keep the rest of the split.
+            setCashAmount(fmt(cur.cash + (totalDue - tendered)));
+        }
+        // Partial payment that is still partial: leave tenders untouched;
+        // the remaining-balance bar shows what is left.
     }, [isOpen, totalDue]);
 
     if (!isOpen) return null;
@@ -98,8 +166,28 @@ export default function SplitPaymentModal({
         setOtherAmount('');
     };
 
+    const handleVerifyManagerPin = async () => {
+        setApprovalError('');
+        try {
+            const auth = await verifyManagerApproval(managerPin);
+            if (!auth?.success) {
+                setApprovalError(auth?.error || 'Invalid Manager PIN.');
+                return;
+            }
+            setDiscountApprovedFor(discountAmount);
+            setDiscountApprovedBy(auth.manager?.name || 'Manager');
+            setManagerPin('');
+        } catch (err) {
+            setApprovalError(err?.message || 'Manager approval failed.');
+        }
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (!discountApproved) {
+            alert('Manager approval required: enter a manager PIN to approve this discount.');
+            return;
+        }
         if (!isFullyPaid) {
             alert(`Payment incomplete! Remaining balance: ₹${remainingBalance.toFixed(2)}`);
             return;
@@ -125,6 +213,7 @@ export default function SplitPaymentModal({
             totalTendered,
             changeDue,
             captain: selectedCaptain,
+            discountApprovedBy: discountApprovedBy || undefined,
             subtotal: computed.subtotal,
             discount: computed.discountAmount,
             cgstRate: computed.cgstRate,
@@ -222,6 +311,40 @@ export default function SplitPaymentModal({
                             </div>
                         </div>
                     </div>
+
+                    {/* Cashier discount: manager PIN approval (only when POS passes currentUser) */}
+                    {needsManagerApproval && (
+                        <div className={`rounded-xl border p-3 flex flex-wrap items-center gap-2 ${discountApproved ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
+                            {discountApproved ? (
+                                <span className="text-xs font-bold text-emerald-800">
+                                    ✓ Discount ₹{discountAmount.toFixed(2)} approved by {discountApprovedBy || 'Manager'}
+                                </span>
+                            ) : (
+                                <>
+                                    <span className="text-xs font-bold text-amber-900">
+                                        🔒 Manager approval needed for ₹{discountAmount.toFixed(2)} discount:
+                                    </span>
+                                    <input
+                                        type="password"
+                                        inputMode="numeric"
+                                        value={managerPin}
+                                        onChange={(e) => setManagerPin(e.target.value)}
+                                        placeholder="Manager PIN"
+                                        className="w-28 px-2 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={handleVerifyManagerPin}
+                                        disabled={!managerPin}
+                                        className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:bg-gray-400 text-white rounded-lg text-xs font-bold cursor-pointer disabled:cursor-not-allowed"
+                                    >
+                                        Approve
+                                    </button>
+                                    {approvalError && <span className="text-xs font-bold text-red-700">{approvalError}</span>}
+                                </>
+                            )}
+                        </div>
+                    )}
 
                     {/* Quick Presets */}
                     <div>
@@ -374,7 +497,7 @@ export default function SplitPaymentModal({
                     <button
                         type="button"
                         onClick={handleSubmit}
-                        disabled={!isFullyPaid || isSubmitting}
+                        disabled={!isFullyPaid || isSubmitting || !discountApproved}
                         className="flex-1 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black rounded-xl text-sm transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer"
                     >
                         {isSubmitting ? (

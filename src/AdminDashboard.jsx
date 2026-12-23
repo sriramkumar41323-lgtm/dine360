@@ -6,13 +6,32 @@ import { getProfileSettingsSync } from './utils/restaurantSettings';
 const ipcRenderer = typeof window !== 'undefined' && window.require ? window.require('electron').ipcRenderer : null;
 
 function classifyChannel(orderType, tableNumber) {
-    const typeLower = String(orderType || '').toLowerCase();
+    // Normalize so 'Dine-In', 'dine_in', 'Dine In' all classify the same.
+    const typeNorm = String(orderType || '').toLowerCase().replace(/[^a-z]/g, '');
     const tableStr = String(tableNumber || '').trim();
-    if (typeLower === 'dine-in') return 'Dine-In';
-    if (typeLower === 'website' || /^takeaway\s*-\s*/i.test(tableStr) || /^web-/i.test(tableStr)) {
+    if (typeNorm === 'dinein') return 'Dine-In';
+    if (['website', 'web', 'online', 'preorder'].includes(typeNorm)
+        || /^takeaway\s*-\s*/i.test(tableStr) || /^web-/i.test(tableStr)) {
         return 'Website';
     }
+    if (!typeNorm && tableStr && !/^takeaway/i.test(tableStr)) return 'Dine-In';
     return 'Takeaway';
+}
+
+// One display label per channel, used in the filter, bills table and details.
+const CHANNEL_LABELS = {
+    'Dine-In': 'Dine-In',
+    'Takeaway': 'Counter Takeaway',
+    'Website': 'Website Pre-Order'
+};
+
+// Merged-into-another-table and cancelled/void tickets must not count as
+// revenue (the merged items are billed again on the master ticket).
+function isCountableTicket(t) {
+    const status = String(t?.status || '').toLowerCase();
+    if (['merged', 'cancelled', 'canceled', 'void', 'voided'].includes(status)) return false;
+    if (/merged|cancelled|canceled/i.test(String(t?.payment_method || ''))) return false;
+    return true;
 }
 
 function getIstDateString(daysAgo = 0) {
@@ -174,8 +193,9 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                 }
             };
 
-            const todayTickets = (cloudTickets || []).filter(t => toIstDay(t.created_at) === todayDate);
-            const yesterdayTickets = (cloudTickets || []).filter(t => toIstDay(t.created_at) === yesterdayDate);
+            const countable = (cloudTickets || []).filter(isCountableTicket);
+            const todayTickets = countable.filter(t => toIstDay(t.created_at) === todayDate);
+            const yesterdayTickets = countable.filter(t => toIstDay(t.created_at) === yesterdayDate);
 
             const computeSet = (list) => {
                 const paymentBreakup = { cash: 0, upi: 0, card: 0, other: 0 };
@@ -234,11 +254,19 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
 
             const itemMap = {};
             todayTickets.forEach(t => {
-                (itemsByTicket[t.ticket_id] || []).forEach(ti => {
+                const ticketItems = itemsByTicket[t.ticket_id] || [];
+                const grossOf = (ti) => Number(ti.price_at_time || 0) * Number(ti.quantity || 1);
+                const ticketGross = ticketItems.reduce((s, ti) => s + grossOf(ti), 0);
+                // Allocate the ticket discount proportionally across its
+                // items so top-item revenue is net, not gross.
+                const discount = Math.max(0, Number(t.discount || 0));
+                const netFactor = ticketGross > 0 ? Math.max(0, ticketGross - discount) / ticketGross : 1;
+                ticketItems.forEach(ti => {
                     const key = ti.item_name || 'Item';
-                    if (!itemMap[key]) itemMap[key] = { name: key, category: 'General', total_qty: 0, total_sales: 0 };
+                    if (!itemMap[key]) itemMap[key] = { name: key, category: 'General', total_qty: 0, total_sales: 0, gross_sales: 0 };
                     itemMap[key].total_qty += Number(ti.quantity || 1);
-                    itemMap[key].total_sales += Number(ti.price_at_time || 0) * Number(ti.quantity || 1);
+                    itemMap[key].gross_sales += grossOf(ti);
+                    itemMap[key].total_sales += grossOf(ti) * netFactor;
                 });
             });
 
@@ -824,7 +852,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                 <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
                                     <div className="px-5 py-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
                                         <h3 className="font-bold text-gray-900 text-sm">🏆 Top 5 Items (Today)</h3>
-                                        <span className="text-[11px] text-gray-400 font-semibold">By Quantity</span>
+                                        <span className="text-[11px] text-gray-400 font-semibold">By Quantity • Net of Discount</span>
                                     </div>
                                     <div className="p-5 flex-1 divide-y divide-gray-100">
                                         {topItems.length === 0 ? (
@@ -845,7 +873,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                                     </div>
                                                     <div className="text-right shrink-0 ml-2">
                                                         <span className="block font-extrabold text-gray-900 text-xs">{item.total_qty} sold</span>
-                                                        <span className="text-[11px] text-emerald-600 font-bold">{formatCompactMoney(item.total_sales)}</span>
+                                                        <span className="text-[11px] text-emerald-600 font-bold">{formatCompactMoney(item.net_sales ?? item.total_sales)}</span>
                                                     </div>
                                                 </div>
                                             ))
@@ -877,7 +905,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                                             <div className="flex justify-between items-start gap-2">
                                                                 <div>
                                                                     <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-purple-200 text-purple-900">
-                                                                        Takeaway Queue
+                                                                        {CHANNEL_LABELS[classifyChannel(order.order_type, order.table_name)]}
                                                                     </span>
                                                                     <div className="font-bold text-gray-900 text-xs mt-1">
                                                                         {order.customer_name || order.table_name || 'Customer'}
@@ -1011,8 +1039,8 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                         >
                                             <option value="All">All Channels</option>
                                             <option value="Dine-In">Dine-In</option>
-                                            <option value="Takeaway">Counter Takeaway</option>
-                                            <option value="Website">Website Pre-Order</option>
+                                            <option value="Takeaway">{CHANNEL_LABELS.Takeaway}</option>
+                                            <option value="Website">{CHANNEL_LABELS.Website}</option>
                                         </select>
 
                                         <input
@@ -1062,7 +1090,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                                                                             ? 'bg-purple-50 text-purple-700 border-purple-200'
                                                                             : 'bg-amber-50 text-amber-700 border-amber-200'
                                                                 }`}>
-                                                                    {ch}
+                                                                    {CHANNEL_LABELS[ch] || ch}
                                                                 </span>
                                                             </td>
                                                             <td className="px-6 py-3.5 font-semibold text-gray-700 text-xs">{t.table_number || '-'}</td>
@@ -1115,7 +1143,7 @@ export default function AdminDashboard({ onNavigate, currentUser, restaurantId: 
                         <div className="space-y-3 text-sm">
                             <div className="flex justify-between py-1 border-b border-gray-50">
                                 <span className="text-gray-500 font-medium">Channel</span>
-                                <span className="font-bold text-gray-800">{classifyChannel(selectedTicket.order_type, selectedTicket.table_number)}</span>
+                                <span className="font-bold text-gray-800">{CHANNEL_LABELS[classifyChannel(selectedTicket.order_type, selectedTicket.table_number)]}</span>
                             </div>
                             {selectedTicket.table_number && (
                                 <div className="flex justify-between py-1 border-b border-gray-50">

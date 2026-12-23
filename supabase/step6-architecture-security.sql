@@ -36,6 +36,8 @@ BEGIN
     END IF;
 END $$;
 
+ALTER TABLE public.restaurant_orders DROP CONSTRAINT IF EXISTS chk_restaurant_orders_status;
+
 ALTER TABLE public.restaurant_orders
 ADD CONSTRAINT chk_restaurant_orders_status
 CHECK (status IN (
@@ -63,41 +65,66 @@ $$;
 REVOKE ALL ON FUNCTION public.is_restaurant_owner(VARCHAR) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.is_restaurant_owner(VARCHAR) TO authenticated, anon;
 
--- 3. Drop Interim/Permissive Policies and Apply Owner-Scoped Policies
+-- 3. Drop Interim/Permissive & Existing Step 6 Policies (100% Idempotent)
+DROP POLICY IF EXISTS "Allow terminal access for restaurant_tables" ON public.restaurant_tables;
+DROP POLICY IF EXISTS "Allow terminal access for restaurants" ON public.restaurants;
+DROP POLICY IF EXISTS "Allow terminal access for subscriptions" ON public.subscriptions_payments;
+DROP POLICY IF EXISTS "Allow terminal access for inventory" ON public.inventory;
+DROP POLICY IF EXISTS "Allow terminal access for tickets" ON public.sales_tickets;
+DROP POLICY IF EXISTS "Allow terminal access for ticket_items" ON public.sales_ticket_items;
+DROP POLICY IF EXISTS "Allow public order creation and terminal access" ON public.restaurant_orders;
+DROP POLICY IF EXISTS "Allow public bookings and terminal access" ON public.table_reservations;
+
 DROP POLICY IF EXISTS "restaurants_select" ON public.restaurants;
 DROP POLICY IF EXISTS "restaurants_insert" ON public.restaurants;
 DROP POLICY IF EXISTS "restaurants_update" ON public.restaurants;
+DROP POLICY IF EXISTS "restaurants_owner_all" ON public.restaurants;
+DROP POLICY IF EXISTS "restaurants_public_read_profile" ON public.restaurants;
 
 DROP POLICY IF EXISTS "subscriptions_select" ON public.subscriptions_payments;
 DROP POLICY IF EXISTS "subscriptions_insert" ON public.subscriptions_payments;
 DROP POLICY IF EXISTS "subscriptions_update" ON public.subscriptions_payments;
+DROP POLICY IF EXISTS "subscriptions_owner_select" ON public.subscriptions_payments;
+DROP POLICY IF EXISTS "subscriptions_owner_insert" ON public.subscriptions_payments;
 
 DROP POLICY IF EXISTS "inventory_select" ON public.inventory;
 DROP POLICY IF EXISTS "inventory_insert" ON public.inventory;
 DROP POLICY IF EXISTS "inventory_update" ON public.inventory;
 DROP POLICY IF EXISTS "inventory_delete" ON public.inventory;
+DROP POLICY IF EXISTS "inventory_owner_all" ON public.inventory;
+DROP POLICY IF EXISTS "inventory_public_read_active" ON public.inventory;
 
 DROP POLICY IF EXISTS "tickets_select" ON public.sales_tickets;
 DROP POLICY IF EXISTS "tickets_insert" ON public.sales_tickets;
 DROP POLICY IF EXISTS "tickets_update" ON public.sales_tickets;
+DROP POLICY IF EXISTS "tickets_owner_all" ON public.sales_tickets;
 
 DROP POLICY IF EXISTS "ticket_items_select" ON public.sales_ticket_items;
 DROP POLICY IF EXISTS "ticket_items_insert" ON public.sales_ticket_items;
 DROP POLICY IF EXISTS "ticket_items_delete" ON public.sales_ticket_items;
+DROP POLICY IF EXISTS "ticket_items_owner_all" ON public.sales_ticket_items;
 
 DROP POLICY IF EXISTS "tables_select" ON public.restaurant_tables;
 DROP POLICY IF EXISTS "tables_insert" ON public.restaurant_tables;
 DROP POLICY IF EXISTS "tables_update" ON public.restaurant_tables;
 DROP POLICY IF EXISTS "tables_delete" ON public.restaurant_tables;
+DROP POLICY IF EXISTS "tables_owner_all" ON public.restaurant_tables;
+DROP POLICY IF EXISTS "tables_public_read" ON public.restaurant_tables;
 
 DROP POLICY IF EXISTS "orders_select" ON public.restaurant_orders;
 DROP POLICY IF EXISTS "orders_insert" ON public.restaurant_orders;
 DROP POLICY IF EXISTS "orders_update" ON public.restaurant_orders;
+DROP POLICY IF EXISTS "orders_owner_all" ON public.restaurant_orders;
+DROP POLICY IF EXISTS "orders_customer_insert" ON public.restaurant_orders;
+DROP POLICY IF EXISTS "orders_customer_select" ON public.restaurant_orders;
 
 DROP POLICY IF EXISTS "reservations_select" ON public.table_reservations;
 DROP POLICY IF EXISTS "reservations_insert" ON public.table_reservations;
 DROP POLICY IF EXISTS "reservations_update" ON public.table_reservations;
 DROP POLICY IF EXISTS "reservations_delete" ON public.table_reservations;
+DROP POLICY IF EXISTS "reservations_owner_all" ON public.table_reservations;
+DROP POLICY IF EXISTS "reservations_customer_insert" ON public.table_reservations;
+DROP POLICY IF EXISTS "reservations_public_select" ON public.table_reservations;
 
 -- RESTAURANTS: Owners manage only their own row; anon can read basic store profile (for QR/website)
 CREATE POLICY "restaurants_owner_all" ON public.restaurants
@@ -149,11 +176,15 @@ CREATE POLICY "tables_public_read" ON public.restaurant_tables
     FOR SELECT TO anon
     USING (is_active = true);
 
--- RESTAURANT ORDERS: Owners read/update; customers insert via place_customer_order RPC or insert policy
+-- RESTAURANT ORDERS: Owners read/update; customers read active orders on their table/website & insert
 CREATE POLICY "orders_owner_all" ON public.restaurant_orders
     FOR ALL TO authenticated
     USING (public.is_restaurant_owner(restaurant_id))
     WITH CHECK (public.is_restaurant_owner(restaurant_id));
+
+CREATE POLICY "orders_customer_select" ON public.restaurant_orders
+    FOR SELECT TO anon
+    USING (status IN ('Pending', 'Placed', 'Accepted', 'Confirmed', 'Preparing', 'Ready', 'KOT_Printed'));
 
 CREATE POLICY "orders_customer_insert" ON public.restaurant_orders
     FOR INSERT TO anon
@@ -164,11 +195,15 @@ CREATE POLICY "orders_customer_insert" ON public.restaurant_orders
         )
     );
 
--- TABLE RESERVATIONS: Owners read/update/delete; customers insert bookings
+-- TABLE RESERVATIONS: Owners read/update/delete; website checks active bookings & inserts
 CREATE POLICY "reservations_owner_all" ON public.table_reservations
     FOR ALL TO authenticated
     USING (public.is_restaurant_owner(restaurant_id))
     WITH CHECK (public.is_restaurant_owner(restaurant_id));
+
+CREATE POLICY "reservations_public_select" ON public.table_reservations
+    FOR SELECT TO anon
+    USING (true);
 
 CREATE POLICY "reservations_customer_insert" ON public.table_reservations
     FOR INSERT TO anon

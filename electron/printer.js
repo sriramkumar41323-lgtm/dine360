@@ -146,9 +146,32 @@ export class KOTPrinter {
         const htmlContent = this.generateHTML();
 
         return new Promise((resolve) => {
-            let printWin = new BrowserWindow({
+            let settled = false;
+            const printWin = new BrowserWindow({
                 show: false,
                 webPreferences: { nodeIntegration: false }
+            });
+
+            const finish = (payload) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(safetyTimer);
+                try {
+                    if (!printWin.isDestroyed()) printWin.destroy();
+                } catch { }
+                resolve(payload);
+            };
+
+            const safetyTimer = setTimeout(() => {
+                finish({ success: false, cancelled: true, error: `${this.station} print timed out or was cancelled` });
+            }, 25000);
+
+            printWin.on('closed', () => {
+                finish({ success: false, cancelled: true, error: `${this.station} print window closed` });
+            });
+
+            printWin.webContents.on('did-fail-load', (_e, _code, desc) => {
+                finish({ success: false, error: desc || `${this.station} KOT render failed` });
             });
 
             printWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(htmlContent));
@@ -167,16 +190,19 @@ export class KOTPrinter {
                 printWin.webContents.print(printOptions, (success, failureReason) => {
                     if (success) {
                         console.log(`${this.station} ticket printed silently`);
-                        printWin.destroy();
-                        resolve({ success: true, silent: true, station: this.station });
+                        finish({ success: true, silent: true, station: this.station });
                     } else {
                         console.warn(`Silent ${this.station} print fallback:`, failureReason);
                         printWin.webContents.print({ silent: false, printBackground: true }, (fallbackSuccess, fallbackReason) => {
-                            printWin.destroy();
                             if (fallbackSuccess) {
-                                resolve({ success: true, silent: false, station: this.station });
+                                finish({ success: true, silent: false, station: this.station });
                             } else {
-                                resolve({ success: false, error: failureReason || fallbackReason || 'KOT Print error' });
+                                const isCancelled = /cancel/i.test(String(fallbackReason || failureReason || ''));
+                                finish({
+                                    success: false,
+                                    cancelled: isCancelled,
+                                    error: fallbackReason || failureReason || 'KOT Print cancelled or failed'
+                                });
                             }
                         });
                     }

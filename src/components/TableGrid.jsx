@@ -7,6 +7,28 @@ const ipcRenderer = typeof window !== 'undefined' && window.require ? window.req
 
 const TABLE_SECTIONS = ["All", "Main Dining", "AC Hall", "Outdoor / Terrace", "VIP Section"];
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Display name only — never show a raw UUID as a table name.
+function displayTableName(table, index) {
+    const name = String(table?.num || table?.table_name || table?.name || '').trim();
+    if (name && !UUID_RE.test(name)) return name;
+    return typeof index === 'number' ? `Table - ${index + 1}` : 'Table';
+}
+
+// SQLite datetime('now') is UTC but timezone-less ("2026-12-23 16:51:00").
+// Parsing that as local IST inflates elapsed time by 5h30m — exactly the
+// "new table shows 5h31m" bug. Treat naive datetimes as UTC; strings that
+// already carry Z/offset (Supabase timestamptz) parse as-is.
+function parseTicketTime(value) {
+    if (!value) return null;
+    if (typeof value === 'number') return value;
+    const s = String(value).trim();
+    const naive = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?(\.\d+)?$/.test(s);
+    const t = new Date(naive ? `${s.replace(' ', 'T')}Z` : s).getTime();
+    return Number.isNaN(t) ? null : t;
+}
+
 export default function TableGrid({
     selectedTable,
     onSelectTable,
@@ -41,6 +63,7 @@ export default function TableGrid({
 
     const [mergeSourceTableId, setMergeSourceTableId] = useState('');
     const [mergeTargetTableId, setMergeTargetTableId] = useState('');
+    const [opSubmitting, setOpSubmitting] = useState(false);
 
     // Timer updater every 20 seconds to keep table occupancy timers active
     useEffect(() => {
@@ -52,7 +75,7 @@ export default function TableGrid({
     const fetchTablesFromDB = useCallback(async () => {
         const effectiveId = restaurantId || localStorage.getItem('dine360_restaurant_id');
         if (!effectiveId) {
-            setTablesList([]);
+            // Keep previous tables/counters; do not flash to 0.
             return;
         }
         try {
@@ -91,7 +114,7 @@ export default function TableGrid({
                 }));
                 setTablesList(formatted);
             } else {
-                setTablesList([]);
+                setTablesList(prev => (prev.length > 0 ? prev : []));
             }
         } catch (err) {
             console.error('Failed to fetch tables from DB:', err);
@@ -152,7 +175,7 @@ export default function TableGrid({
             setOpenTickets(loadedTickets);
         } catch (err) {
             console.error('Failed to fetch open tickets in TableGrid:', err);
-            setOpenTickets([]);
+            // Keep previous tickets so occupied counters do not flash to 0.
         } finally {
             setLoading(false);
         }
@@ -178,18 +201,25 @@ export default function TableGrid({
         const tableDigits = String(table.num || '').replace(/\D+/g, '');
         const tableIdStr = String(table.id).trim();
 
-        const matches = openTickets.filter(t => {
-            if (!t.table_number && !t.table_id) return false;
+        // Match in tiers (exact table_id, then exact name, then digits only)
+        // and within a tier take the NEWEST open ticket, so a stale ticket
+        // for the same table cannot drive the timer/bill of a fresh seating.
+        const tierOf = (t) => {
+            if (!t.table_number && !t.table_id) return -1;
             const openNumStr = String(t.table_number || '').toLowerCase().replace(/[^a-z0-9]/g, '');
             const openDigits = String(t.table_number || '').replace(/\D+/g, '');
             const openId = String(t.table_id || '').trim();
-
-            return (
-                (openId && openId === tableIdStr) ||
-                (openNumStr && openNumStr === cleanTableStr) ||
-                (tableDigits && openDigits && tableDigits === openDigits)
-            );
-        });
+            if (openId && openId === tableIdStr) return 0;
+            if (openNumStr && openNumStr === cleanTableStr) return 1;
+            if (tableDigits && openDigits && tableDigits === openDigits) return 2;
+            return -1;
+        };
+        const startOf = (t) => parseTicketTime(t.opened_at || t.created_at || t.openedAt || t.createdAt) || 0;
+        const matches = openTickets
+            .map(t => ({ t, tier: tierOf(t) }))
+            .filter(m => m.tier >= 0)
+            .sort((a, b) => a.tier - b.tier || startOf(b.t) - startOf(a.t))
+            .map(m => m.t);
         return matches.find(m => m.status === 'bill_printed') || matches[0];
     }, [openTickets]);
 
@@ -235,7 +265,11 @@ export default function TableGrid({
     // Format Seated Timer (e.g., "45 mins", "12m", "1h 10m")
     const getElapsedTimer = (ticket) => {
         if (!ticket) return null;
-        const created = ticket.created_at ? new Date(ticket.created_at).getTime() : nowTime;
+        // Occupied start = when this ticket was opened, never the table's
+        // (possibly stale) updated_at.
+        const created = parseTicketTime(ticket.opened_at || ticket.created_at || ticket.openedAt || ticket.createdAt);
+        if (created === null) return null;
+        if (created > nowTime + 2 * 60000) return 'Just seated'; // clock skew guard
         const diffMs = Math.max(0, nowTime - created);
         const mins = Math.floor(diffMs / 60000);
         if (mins < 1) return 'Just seated';
@@ -264,8 +298,18 @@ export default function TableGrid({
         return { empty, occupied, billPrinted, total: tablesList.length };
     }, [tablesList, getTableState]);
 
+    // Keep the last real counters while a refresh is in flight / list is
+    // briefly empty, instead of flashing 0. Before first load show '…'.
+    const [prevCounts, setPrevCounts] = useState(null);
+    useEffect(() => {
+        if (tablesList.length > 0) setPrevCounts(counts);
+    }, [counts, tablesList.length]);
+    const displayCounts = tablesList.length > 0 ? counts : (prevCounts || counts);
+    const countLabel = (n) => (loading && tablesList.length === 0 && !prevCounts ? '…' : n);
+
     // Handle shift submission
     const handleConfirmShift = () => {
+        if (opSubmitting) return;
         if (!shiftFromTableId || !shiftToTableId) {
             alert('Please select both Source and Destination tables.');
             return;
@@ -279,14 +323,24 @@ export default function TableGrid({
         const toTable = tablesList.find(t => String(t.id) === String(shiftToTableId));
         const ticket = getOpenTicketForTable(fromTable);
 
+        setOpSubmitting(true);
+        // Move the ticket locally at once so source+destination are not
+        // both counted occupied until the parent refresh lands.
+        if (ticket) {
+            setOpenTickets(prev => prev.map(t => t === ticket
+                ? { ...t, table_id: toTable.id, table_number: displayTableName(toTable) }
+                : t));
+        }
         if (onShiftTable) {
             onShiftTable(fromTable, toTable, ticket);
         }
         setShiftModalOpen(false);
+        setOpSubmitting(false);
     };
 
     // Handle merge submission
     const handleConfirmMerge = () => {
+        if (opSubmitting) return;
         if (!mergeSourceTableId || !mergeTargetTableId) {
             alert('Please select both tables to merge.');
             return;
@@ -301,10 +355,18 @@ export default function TableGrid({
         const sourceTicket = getOpenTicketForTable(sourceTable);
         const targetTicket = getOpenTicketForTable(targetTable);
 
+        setOpSubmitting(true);
+        // Close the source ticket locally at once: the parent merges its
+        // items into the target, so keeping it here double-counts the
+        // source table as occupied with its own bill.
+        if (sourceTicket) {
+            setOpenTickets(prev => prev.filter(t => t !== sourceTicket));
+        }
         if (onMergeTables) {
             onMergeTables(sourceTable, targetTable, sourceTicket, targetTicket);
         }
         setMergeModalOpen(false);
+        setOpSubmitting(false);
     };
 
     const filteredTables = tablesList.filter(table => {
@@ -325,7 +387,7 @@ export default function TableGrid({
                         onClick={() => setStatusFilter("All")}
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer border ${statusFilter === "All" ? "bg-slate-900 text-white border-slate-900 shadow-xs" : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"}`}
                     >
-                        All Tables ({counts.total})
+                        All Tables ({countLabel(displayCounts.total)})
                     </button>
                     <button
                         type="button"
@@ -333,7 +395,7 @@ export default function TableGrid({
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${statusFilter === "empty" ? "bg-emerald-600 text-white border-emerald-600 shadow-xs" : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"}`}
                     >
                         <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                        Available ({counts.empty})
+                        Available ({countLabel(displayCounts.empty)})
                     </button>
                     <button
                         type="button"
@@ -341,7 +403,7 @@ export default function TableGrid({
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${statusFilter === "occupied" ? "bg-orange-500 text-white border-orange-500 shadow-xs" : "bg-orange-50 text-orange-800 border-orange-200 hover:bg-orange-100"}`}
                     >
                         <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse"></span>
-                        Occupied ({counts.occupied})
+                        Occupied ({countLabel(displayCounts.occupied)})
                     </button>
                     <button
                         type="button"
@@ -349,7 +411,7 @@ export default function TableGrid({
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${statusFilter === "bill_printed" ? "bg-blue-600 text-white border-blue-600 shadow-xs" : "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100"}`}
                     >
                         <span className="w-2 h-2 rounded-full bg-blue-500"></span>
-                        Bill Printed ({counts.billPrinted})
+                        Bill Printed ({countLabel(displayCounts.billPrinted)})
                     </button>
                 </div>
 
@@ -452,7 +514,7 @@ export default function TableGrid({
                 </div>
             ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4 flex-1 overflow-y-auto pr-1">
-                {filteredTables.map(table => {
+                {filteredTables.map((table, tableIndex) => {
                     const openTicket = getOpenTicketForTable(table);
                     const state = getTableState(table); // 'empty' | 'occupied' | 'bill_printed'
                     const isSelected = selectedTable === table.id;
@@ -513,7 +575,7 @@ export default function TableGrid({
 
                                 {/* Middle: Table Name & Capacity / Live Bill */}
                                 <h3 className="font-bold text-gray-900 leading-tight mb-1 text-base">
-                                    {table.num}
+                                    {displayTableName(table, tableIndex)}
                                 </h3>
                                 
                                 {state !== 'empty' && billAmount > 0 ? (
@@ -568,7 +630,7 @@ export default function TableGrid({
                         </div>
 
                         <div className="bg-orange-50/50 p-4 rounded-xl border border-orange-100">
-                            <h4 className="text-lg font-black text-orange-950">{qrModalTable.num}</h4>
+                            <h4 className="text-lg font-black text-orange-950">{displayTableName(qrModalTable)}</h4>
                             <p className="text-xs text-orange-700 font-semibold">{qrModalTable.section} • {qrModalTable.cap} Guests</p>
                         </div>
 
@@ -641,7 +703,7 @@ export default function TableGrid({
                                         const ticket = getOpenTicketForTable(t);
                                         return (
                                             <option key={t.id} value={t.id}>
-                                                {t.num} ({t.section}) - Running: ₹{Number(ticket?.grand_total || 0).toFixed(2)}
+                                                {displayTableName(t)} ({t.section}) - Running: ₹{Number(ticket?.grand_total || 0).toFixed(2)}
                                             </option>
                                         );
                                     })}
@@ -658,7 +720,7 @@ export default function TableGrid({
                                     <option value="">-- Select Empty Table --</option>
                                     {tablesList.filter(t => getTableState(t) === 'empty').map(t => (
                                         <option key={t.id} value={t.id}>
-                                            {t.num} ({t.section}) - Capacity: {t.cap}
+                                            {displayTableName(t)} ({t.section}) - Capacity: {t.cap}
                                         </option>
                                     ))}
                                 </select>
@@ -676,7 +738,8 @@ export default function TableGrid({
                             <button
                                 type="button"
                                 onClick={handleConfirmShift}
-                                className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
+                                disabled={opSubmitting}
+                                className="flex-1 py-2.5 bg-amber-500 disabled:bg-gray-400 disabled:cursor-not-allowed hover:bg-amber-600 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
                             >
                                 Confirm Table Shift
                             </button>
@@ -720,7 +783,7 @@ export default function TableGrid({
                                         const ticket = getOpenTicketForTable(t);
                                         return (
                                             <option key={t.id} value={t.id}>
-                                                {t.num} ({t.section}) - Bill: ₹{Number(ticket?.grand_total || 0).toFixed(2)}
+                                                {displayTableName(t)} ({t.section}) - Bill: ₹{Number(ticket?.grand_total || 0).toFixed(2)}
                                             </option>
                                         );
                                     })}
@@ -739,7 +802,7 @@ export default function TableGrid({
                                         const ticket = getOpenTicketForTable(t);
                                         return (
                                             <option key={t.id} value={t.id}>
-                                                {t.num} ({t.section}) - Bill: ₹{Number(ticket?.grand_total || 0).toFixed(2)}
+                                                {displayTableName(t)} ({t.section}) - Bill: ₹{Number(ticket?.grand_total || 0).toFixed(2)}
                                             </option>
                                         );
                                     })}
@@ -758,7 +821,8 @@ export default function TableGrid({
                             <button
                                 type="button"
                                 onClick={handleConfirmMerge}
-                                className="flex-1 py-2.5 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
+                                disabled={opSubmitting}
+                                className="flex-1 py-2.5 bg-purple-600 disabled:bg-gray-400 disabled:cursor-not-allowed hover:bg-purple-700 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
                             >
                                 Confirm Merge Tables
                             </button>

@@ -14,6 +14,19 @@ import { logAuditEvent } from './utils/authService';
 
 const ipcRenderer = typeof window !== 'undefined' && window.require ? window.require('electron').ipcRenderer : null;
 
+// Renderer role gating (defence-in-depth; main process / RLS remain authoritative).
+// Legacy 'captain' staff keep POS access as non-managers - they are not locked out,
+// but captain is no longer an assignable role (Manager/Cashier only in staff UI).
+const MANAGER_SCREENS = ['pos', 'dashboard', 'inventory', 'tables', 'registration'];
+const normalizeRole = (user) => String(user?.role || '').trim().toLowerCase();
+const isManagerUser = (user) => normalizeRole(user) === 'manager';
+function safeAudit(entry) {
+  try {
+    const r = logAuditEvent(entry);
+    if (r && typeof r.catch === 'function') r.catch(() => { });
+  } catch { }
+}
+
 export default function App() {
   const [isHardwareValid, setIsHardwareValid] = useState(null); 
   const [isRegistered, setIsRegistered] = useState(null); 
@@ -188,10 +201,25 @@ export default function App() {
   }, []);
 
   const handleUnlock = (user) => {
+    // No manager-PIN verify lives in App.jsx (PinPad/authService own it, incl.
+    // any lockout there); here we only accept a well-formed unlocked user.
+    if (!user || !(user.user_id || user.id) || !normalizeRole(user)) {
+      setLockReason('Invalid staff login. Enter Staff PIN to unlock.');
+      setCurrentUser(null);
+      return;
+    }
+    const normalized = { ...user, role: normalizeRole(user) };
     setLockReason('');
-    setCurrentUser(user);
-    // Keep non-managers strictly on POS
-    if (user?.role !== 'manager') {
+    setCurrentUser(normalized);
+    safeAudit({
+      staff_id: normalized.user_id || normalized.id,
+      staff_name: normalized.name,
+      staff_role: normalized.role,
+      action: 'staff_unlock',
+      details: `${normalized.name} unlocked the terminal`
+    });
+    // Keep non-managers (cashier / legacy captain) strictly on POS
+    if (!isManagerUser(normalized)) {
       setCurrentScreen('pos');
     }
   };
@@ -199,7 +227,7 @@ export default function App() {
   const handleNavigate = (screen) => {
     if (screen === 'lock') {
       if (currentUser) {
-        logAuditEvent({
+        safeAudit({
           staff_id: currentUser.user_id,
           staff_name: currentUser.name,
           staff_role: currentUser.role,
@@ -214,7 +242,7 @@ export default function App() {
 
     if (screen === 'logout') {
       if (currentUser) {
-        logAuditEvent({
+        safeAudit({
           staff_id: currentUser.user_id,
           staff_name: currentUser.name,
           staff_role: currentUser.role,
@@ -229,10 +257,14 @@ export default function App() {
     }
 
     if (screen === 'device-logout') {
-      if (currentUser?.role !== 'manager') return;
+      if (!isManagerUser(currentUser)) {
+        safeAudit({ staff_id: currentUser?.user_id, staff_name: currentUser?.name, staff_role: currentUser?.role, action: 'unauthorized_navigation', details: `Blocked device-logout for role ${currentUser?.role || 'none'}` });
+        return;
+      }
       localStorage.removeItem('dine360_is_registered');
       localStorage.removeItem('dine360_restaurant_id');
       localStorage.removeItem('dine360_restaurant_name');
+      try { supabase.auth.signOut(); } catch { }
       setLockReason('');
       setCurrentUser(null);
       setIsRegistered(false);
@@ -241,16 +273,26 @@ export default function App() {
     }
 
     if (screen === 'subscription' || screen === 'payment') {
-      if (currentUser?.role !== 'manager') return;
+      if (!isManagerUser(currentUser)) {
+        safeAudit({ staff_id: currentUser?.user_id, staff_name: currentUser?.name, staff_role: currentUser?.role, action: 'unauthorized_navigation', details: `Blocked ${screen} for role ${currentUser?.role || 'none'}` });
+        return;
+      }
       setShowPaymentModal(true);
       return;
     }
 
-    if (currentUser?.role !== 'manager' && screen !== 'pos') {
+    if (!isManagerUser(currentUser)) {
+      if (screen !== 'pos') {
+        safeAudit({ staff_id: currentUser?.user_id, staff_name: currentUser?.name, staff_role: currentUser?.role, action: 'unauthorized_navigation', details: `Blocked ${screen} for role ${currentUser?.role || 'none'}` });
+      }
       setCurrentScreen('pos');
       return;
     }
 
+    if (!MANAGER_SCREENS.includes(screen)) {
+      setCurrentScreen('pos');
+      return;
+    }
     setCurrentScreen(screen);
   };
 
@@ -305,7 +347,7 @@ export default function App() {
   }
 
   // 4. Trial or Subscription Plan Expired -> Show Payment Screen
-  if (licenseInfo?.isExpired === true || showPaymentModal) {
+  if (licenseInfo?.isExpired === true || (showPaymentModal && isManagerUser(currentUser))) {
     return (
       <PaymentScreen
         licenseInfo={licenseInfo}
@@ -333,7 +375,7 @@ export default function App() {
   }
 
   // 6. Authenticated POS application views (Non-managers restricted strictly to POS)
-  const activeScreen = currentUser.role === 'manager' ? currentScreen : 'pos';
+  const activeScreen = isManagerUser(currentUser) && MANAGER_SCREENS.includes(currentScreen) ? currentScreen : 'pos';
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100 font-sans">
@@ -362,8 +404,8 @@ export default function App() {
               </span>
               <button
                 type="button"
-                onClick={() => setShowPaymentModal(true)}
-                className="px-2.5 py-0.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-slate-950 font-black rounded text-[11px] uppercase cursor-pointer"
+                onClick={() => { if (isManagerUser(currentUser)) setShowPaymentModal(true); }}
+                className={`px-2.5 py-0.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-slate-950 font-black rounded text-[11px] uppercase cursor-pointer ${isManagerUser(currentUser) ? '' : 'hidden'}`}
               >
                 Upgrade Plan
               </button>
@@ -375,8 +417,8 @@ export default function App() {
               </span>
               <button
                 type="button"
-                onClick={() => setShowPaymentModal(true)}
-                className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded text-[11px] cursor-pointer"
+                onClick={() => { if (isManagerUser(currentUser)) setShowPaymentModal(true); }}
+                className={`px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold rounded text-[11px] cursor-pointer ${isManagerUser(currentUser) ? '' : 'hidden'}`}
               >
                 Extend
               </button>
