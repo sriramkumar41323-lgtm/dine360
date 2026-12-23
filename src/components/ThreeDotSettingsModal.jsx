@@ -66,7 +66,7 @@ export default function ThreeDotSettingsModal({
     const [paymentHistory, setPaymentHistory] = useState([]);
 
     // 8. Updates state
-    const [appVersion, setAppVersion] = useState('1.2.6');
+    const [appVersion, setAppVersion] = useState('1.2.7');
     const [updateCheckRes, setUpdateCheckRes] = useState(null);
     const [checkingUpdates, setCheckingUpdates] = useState(false);
 
