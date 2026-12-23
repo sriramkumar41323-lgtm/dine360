@@ -1687,6 +1687,18 @@ export function saveRestaurantRegistration(data, callback) {
         stmt.run('plan_validity_days', String(trialDays));
         stmt.run('plan_expiry_date', expiryDate.toISOString());
         stmt.run('auto_login_enabled', 'false');
+        stmt.run('restaurant_profile', JSON.stringify({
+            restaurantId: generatedRestaurantId,
+            restaurantName: cleanName,
+            branch: cleanBranch,
+            address: cleanLocation,
+            phone: cleanPhone,
+            openingTime: '11:00',
+            closingTime: '23:30',
+            weeklyHoliday: 'None',
+            currency: '₹',
+            billFooter: 'Thank you for dining with us! Please visit again'
+        }));
 
         if (hardware_id) {
             stmt.run('hardware_id', String(hardware_id));
@@ -1765,6 +1777,29 @@ export function loginRestaurant(data, callback) {
                     if (plan_status) stmt.run('plan_status', plan_status);
                     stmt.run('plan_expiry_date', defaultExpiry);
                     stmt.run('auto_login_enabled', 'false');
+                    if (!isLocalMatch) {
+                        let parsedLoc = {};
+                        try {
+                            if (typeof location === 'string' && location.trim().startsWith('{')) {
+                                parsedLoc = JSON.parse(location);
+                            }
+                        } catch { }
+                        stmt.run('restaurant_profile', JSON.stringify({
+                            restaurantId: restaurant_id || storedId || 'D360-CLIENT',
+                            restaurantName: restaurant_name || 'Dine360 POS',
+                            branch: branch || 'Main Branch',
+                            address: parsedLoc.address || (typeof location === 'string' && !location.trim().startsWith('{') ? location : ''),
+                            phone: phone || '',
+                            gstin: parsedLoc.gstin || '',
+                            fssai: parsedLoc.fssai || '',
+                            openingTime: parsedLoc.openingTime || '11:00',
+                            closingTime: parsedLoc.closingTime || '23:30',
+                            weeklyHoliday: parsedLoc.weeklyHoliday || 'None',
+                            currency: parsedLoc.currency || '₹',
+                            billFooter: parsedLoc.billFooter || 'Thank you for dining with us! Please visit again',
+                            logoDataUrl: parsedLoc.logoDataUrl || ''
+                        }));
+                    }
                     if (hardware_id) stmt.run('hardware_id', String(hardware_id));
 
                     stmt.finalize((finErr) => {
@@ -1903,7 +1938,12 @@ export function updateSubscriptionPayment(paymentData, callback) {
 export function resetRegistration(callback) {
     const sql = `
         DELETE FROM app_settings 
-        WHERE key IN ('is_registered', 'restaurant_id', 'restaurant_name', 'phone', 'owner_name', 'branch', 'location', 'password_hash', 'plan_status', 'trial_start_date', 'trial_end_date', 'plan_expiry_date', 'auto_login_enabled')
+        WHERE key IN (
+            'is_registered', 'restaurant_id', 'restaurant_name', 'phone', 'owner_name',
+            'branch', 'location', 'password_hash', 'plan_status', 'trial_start_date',
+            'trial_end_date', 'plan_expiry_date', 'auto_login_enabled',
+            'restaurant_profile', 'tax_settings', 'printer_settings', 'supabase_auth_session', 'last_sync_time'
+        )
     `;
     db.run(sql, [], function (err) {
         if (callback) {

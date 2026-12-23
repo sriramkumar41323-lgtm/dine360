@@ -931,26 +931,6 @@ ipcMain.handle('toggle-inventory-active', async (event, { itemId, isActive }) =>
     });
 });
 
-// 8g. Open Cash Drawer IPC Handler
-ipcMain.handle('open-cash-drawer', async () => {
-    console.log('IPC received open-cash-drawer request: Cash drawer pulse sent.');
-    return { success: true };
-});
-
-// 9. Get App Setting
-ipcMain.handle('get-setting', async (event, key) => {
-    return new Promise((resolve) => {
-        getSetting(key, (err, value) => {
-            if (err) {
-                console.error(`Failed to get setting ${key}:`, err);
-                resolve({ success: false, value: null });
-            } else {
-                resolve({ success: true, value });
-            }
-        });
-    });
-});
-
 // 10. Client Registration with 7-Day Free Trial IPC
 ipcMain.handle('register-restaurant', async (event, payload) => {
     const hwId = getCurrentHardwareId();
@@ -967,16 +947,23 @@ ipcMain.handle('register-restaurant', async (event, payload) => {
             }
 
             // Sync with Supabase Cloud
+            let cloudSynced = false;
+            let cloudError = null;
             try {
-                await registerRestaurantInCloud({
+                const cloudRes = await registerRestaurantInCloud({
                     ...registrationData,
                     restaurant_id: result.restaurant_id
                 });
+                cloudSynced = Boolean(cloudRes?.cloudSynced);
+                if (!cloudRes?.success || !cloudRes?.cloudSynced) {
+                    cloudError = cloudRes?.error || null;
+                }
             } catch (cloudErr) {
+                cloudError = cloudErr.message;
                 console.warn('Cloud sync on registration deferred:', cloudErr.message);
             }
 
-            resolve(result);
+            resolve({ ...result, cloudSynced, cloudError });
         });
     });
 });

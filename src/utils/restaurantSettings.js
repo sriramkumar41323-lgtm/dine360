@@ -61,9 +61,13 @@ export async function loadProfileSettings(restaurantId) {
             if (res?.success && res.value) raw = res.value;
         }
         if (raw) {
-            const merged = { ...localSync, ...JSON.parse(raw) };
-            localStorage.setItem(getKey(restaurantId, 'profile_settings'), JSON.stringify(merged));
-            return merged;
+            const parsed = JSON.parse(raw);
+            // Ignore stale profile settings saved by a previous restaurant after device logout
+            if (!parsed.restaurantId || !restaurantId || parsed.restaurantId === restaurantId) {
+                const merged = { ...localSync, ...parsed, restaurantId: restaurantId || parsed.restaurantId };
+                localStorage.setItem(getKey(restaurantId, 'profile_settings'), JSON.stringify(merged));
+                return merged;
+            }
         }
     } catch (err) {
         console.warn('Error loading restaurant profile setting:', err);
@@ -75,6 +79,7 @@ export async function saveProfileSettings(restaurantId, nextProfile) {
     const merged = {
         ...DEFAULT_PROFILE_SETTINGS,
         ...nextProfile,
+        restaurantId: restaurantId || nextProfile?.restaurantId || '',
         restaurantName: String(nextProfile?.restaurantName || 'Dine360 POS').trim(),
         branch: String(nextProfile?.branch || 'Main Branch').trim(),
         address: String(nextProfile?.address || '').trim(),

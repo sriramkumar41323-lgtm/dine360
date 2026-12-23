@@ -138,6 +138,9 @@ export default function Registration({ onRegistered, onNavigate }) {
                     localStorage.setItem('dine360_restaurant_id', result.restaurant_id);
                     if (result.restaurant_name) localStorage.setItem('dine360_restaurant_name', result.restaurant_name);
                     localStorage.setItem('dine360_owner_name', ownerName.trim());
+                    localStorage.setItem('dine360_branch', branch.trim() || 'Main Branch');
+                    localStorage.setItem('dine360_location', location.trim());
+                    localStorage.setItem('dine360_phone', phone.trim());
                 }
                 setSuccessData(result);
             } else {
@@ -345,6 +348,12 @@ export default function Registration({ onRegistered, onNavigate }) {
                             </span>
                         </div>
                     </div>
+
+                    {successData.cloudSynced === false && (
+                        <div className="p-3 bg-rose-950/50 border border-rose-500/40 rounded-xl mb-4 text-xs text-rose-200 text-left">
+                            ⚠️ <strong>Cloud Sync Pending:</strong> Saved locally on this PC, but Supabase could not create the cloud row yet ({successData.cloudError || 'Run step6-architecture-security.sql in Supabase first'}).
+                        </div>
+                    )}
 
                     <div className="p-3 bg-amber-950/40 border border-amber-500/20 rounded-xl mb-6 text-xs text-amber-300/90 text-left flex items-start gap-2.5">
                         <span className="text-base">💡</span>

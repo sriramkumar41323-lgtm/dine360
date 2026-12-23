@@ -338,3 +338,59 @@ AS $$
 $$;
 
 GRANT EXECUTE ON FUNCTION public.get_customer_order_status(UUID) TO anon, authenticated;
+
+-- 6. Server-Side Restaurant Registration RPC (works even when Email Confirmation leaves auth.session NULL)
+CREATE OR REPLACE FUNCTION public.register_restaurant_cloud(
+    p_restaurant_id VARCHAR,
+    p_name VARCHAR,
+    p_phone VARCHAR,
+    p_owner_name VARCHAR,
+    p_owner_email TEXT,
+    p_owner_id UUID,
+    p_branch VARCHAR,
+    p_location TEXT,
+    p_password_hash TEXT,
+    p_hardware_id TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_resolved_owner UUID;
+BEGIN
+    v_resolved_owner := COALESCE(p_owner_id, auth.uid());
+    IF v_resolved_owner IS NULL AND p_owner_email IS NOT NULL AND LENGTH(TRIM(p_owner_email)) > 0 THEN
+        SELECT id INTO v_resolved_owner
+        FROM auth.users
+        WHERE LOWER(email) = LOWER(TRIM(p_owner_email))
+        LIMIT 1;
+    END IF;
+
+    INSERT INTO public.restaurants (
+        restaurant_id, owner_id, owner_email, name, phone, owner_name,
+        branch, location, password_hash, plan_status, plan_validity_days,
+        trial_start_date, trial_end_date, plan_expiry_date, hardware_id, is_active
+    ) VALUES (
+        p_restaurant_id, v_resolved_owner, NULLIF(TRIM(p_owner_email), ''), p_name, p_phone, p_owner_name,
+        COALESCE(NULLIF(p_branch, ''), 'Main Branch'), COALESCE(NULLIF(p_location, ''), 'India'),
+        p_password_hash, 'trial', 7, NOW(), NOW() + INTERVAL '7 days', NOW() + INTERVAL '7 days',
+        p_hardware_id, TRUE
+    )
+    ON CONFLICT (restaurant_id) DO UPDATE SET
+        owner_id = COALESCE(EXCLUDED.owner_id, public.restaurants.owner_id),
+        owner_email = COALESCE(EXCLUDED.owner_email, public.restaurants.owner_email),
+        name = EXCLUDED.name,
+        updated_at = NOW();
+
+    RETURN jsonb_build_object(
+        'success', TRUE,
+        'restaurant_id', p_restaurant_id,
+        'owner_id', v_resolved_owner
+    );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.register_restaurant_cloud(VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT, UUID, VARCHAR, TEXT, TEXT, TEXT) TO anon, authenticated;
+

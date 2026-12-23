@@ -54,30 +54,50 @@ export async function registerRestaurantInCloud(restaurantData) {
         const rawPassword = restaurantData.password || restaurantData.password_hash || '123456';
         const passwordHash = restaurantData.password_hash || crypto.createHash('sha256').update(String(rawPassword)).digest('hex');
 
+        const rowPayload = {
+            restaurant_id: restaurantData.restaurant_id,
+            owner_id: restaurantData.owner_id || null,
+            owner_email: restaurantData.owner_email || null,
+            name: restaurantData.restaurant_name || restaurantData.name,
+            phone: restaurantData.phone,
+            owner_name: restaurantData.owner_name,
+            branch: restaurantData.branch || 'Main Branch',
+            location: restaurantData.location || 'India',
+            password_hash: passwordHash,
+            plan_status: 'trial',
+            plan_validity_days: 7,
+            trial_start_date: new Date().toISOString(),
+            trial_end_date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+            plan_expiry_date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+            hardware_id: restaurantData.hardware_id || null,
+            is_active: true
+        };
+
         const { data, error } = await client
             .from('restaurants')
-            .upsert({
-                restaurant_id: restaurantData.restaurant_id,
-                owner_id: restaurantData.owner_id || null,
-                name: restaurantData.restaurant_name || restaurantData.name,
-                phone: restaurantData.phone,
-                owner_name: restaurantData.owner_name,
-                branch: restaurantData.branch || 'Main Branch',
-                location: restaurantData.location || 'India',
-                password_hash: passwordHash,
-                plan_status: 'trial',
-                plan_validity_days: 7,
-                trial_start_date: new Date().toISOString(),
-                trial_end_date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-                plan_expiry_date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-                hardware_id: restaurantData.hardware_id || null,
-                is_active: true
-            })
+            .upsert(rowPayload)
             .select();
 
         if (error) {
-            console.error('[Supabase] Cloud registration error:', error);
-            return { success: false, error: error.message };
+            // If direct insert is blocked by owner-scoped RLS before email confirmation,
+            // fall back to SECURITY DEFINER RPC register_restaurant_cloud.
+            const { data: rpcData, error: rpcErr } = await client.rpc('register_restaurant_cloud', {
+                p_restaurant_id: rowPayload.restaurant_id,
+                p_name: rowPayload.name,
+                p_phone: rowPayload.phone,
+                p_owner_name: rowPayload.owner_name,
+                p_owner_email: rowPayload.owner_email,
+                p_owner_id: rowPayload.owner_id,
+                p_branch: rowPayload.branch,
+                p_location: rowPayload.location,
+                p_password_hash: rowPayload.password_hash,
+                p_hardware_id: rowPayload.hardware_id
+            });
+            if (!rpcErr) {
+                return { success: true, cloudSynced: true, data: rpcData };
+            }
+            console.error('[Supabase] Cloud registration error:', error, rpcErr);
+            return { success: false, cloudSynced: false, error: rpcErr?.message || error.message };
         }
 
         return { success: true, cloudSynced: true, data };
