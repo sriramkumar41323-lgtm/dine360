@@ -948,10 +948,11 @@ export default function POS({
         setView("menu");
     };
 
-    const subtotal = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
-    const cgst = subtotal * 0.025;
-    const sgst = subtotal * 0.025;
-    const grandTotal = subtotal + cgst + sgst;
+    const billTotals = calculateBillTotals(cart, taxSettings);
+    const subtotal = billTotals.subtotal;
+    const cgst = billTotals.cgst;
+    const sgst = billTotals.sgst;
+    const grandTotal = billTotals.grandTotal;
 
     const handleNewOrder = () => {
         if (completedTicket) {
@@ -1064,10 +1065,11 @@ export default function POS({
         setSelectedTable(null);
         setActiveDeliveryOrderId(preOrder.id);
 
-        const s = loadedItems.reduce((sum, i) => sum + (Number(i.price) * Number(i.qty || 1)), 0);
-        const c = s * 0.025;
-        const g = s * 0.025;
-        const tot = s + c + g;
+        const preOrderTotals = calculateBillTotals(loadedItems, taxSettings);
+        const s = preOrderTotals.subtotal;
+        const c = preOrderTotals.cgst;
+        const g = preOrderTotals.sgst;
+        const tot = preOrderTotals.grandTotal;
 
         setSplitModalData({
             tableInfo: null,
@@ -1075,6 +1077,8 @@ export default function POS({
             subtotal: s,
             cgst: c,
             sgst: g,
+            cgstRate: preOrderTotals.cgstRate,
+            sgstRate: preOrderTotals.sgstRate,
             grandTotal: tot,
             ticketId: null,
             orderType: 'Takeaway',
@@ -1820,34 +1824,34 @@ export default function POS({
                     />
 
                     {/* Drawer Panel */}
-                    <div className="relative w-80 max-w-[85vw] bg-slate-900 text-white h-full shadow-2xl flex flex-col z-10">
+                    <div className="relative w-80 max-w-[85vw] bg-white text-gray-900 h-full shadow-2xl flex flex-col z-10">
                         {/* Drawer Header */}
-                        <div className="p-5 border-b border-slate-800 flex justify-between items-center bg-slate-950">
+                        <div className="p-5 border-b border-gray-200 flex justify-between items-center bg-white">
                             <div className="flex items-center gap-2.5">
                                 <span className="w-8 h-8 rounded-lg bg-orange-500 flex items-center justify-center font-black text-white text-base">
                                     {effectiveRestaurantName.charAt(0).toUpperCase()}
                                 </span>
                                 <div>
-                                    <h2 className="font-black text-white text-base leading-tight">{effectiveRestaurantName}</h2>
-                                    <p className="text-[11px] text-slate-400">Navigation Menu</p>
+                                    <h2 className="font-black text-gray-900 text-base leading-tight">{effectiveRestaurantName}</h2>
+                                    <p className="text-[11px] text-gray-500">Navigation Menu</p>
                                 </div>
                             </div>
                             <button
                                 onClick={() => setIsSidebarOpen(false)}
-                                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                                className="p-1.5 text-gray-500 hover:text-gray-900 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
                             >
                                 ✕
                             </button>
                         </div>
 
                         {/* Staff Profile Card */}
-                        <div className="p-4 mx-4 mt-4 bg-slate-800/80 rounded-xl border border-slate-700 flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-full bg-slate-700 flex items-center justify-center text-lg">
+                        <div className="p-4 mx-4 mt-4 bg-gray-50 rounded-xl border border-gray-200 flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-full bg-gray-200 flex items-center justify-center text-lg">
                                 👤
                             </div>
                             <div className="flex-1 truncate">
-                                <h4 className="font-bold text-sm text-white truncate">{currentUser?.name || 'Staff User'}</h4>
-                                <span className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider">
+                                <h4 className="font-bold text-sm text-gray-900 truncate">{currentUser?.name || 'Staff User'}</h4>
+                                <span className="text-[11px] font-semibold text-emerald-600 uppercase tracking-wider">
                                     {currentUser?.role === 'manager' ? '👑 Manager' : '🧾 Cashier'}
                                 </span>
                             </div>
@@ -1857,74 +1861,87 @@ export default function POS({
                         <div className="p-4 space-y-2 flex-1 overflow-y-auto">
                             {isManager && (
                                 <>
-                                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-3 py-1">
+                                    <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400 px-3 py-1">
                                         Core Management (Manager)
                                     </div>
 
                                     <button
                                         onClick={() => { setIsSidebarOpen(false); onNavigate('dashboard'); }}
-                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
+                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-gray-800 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left group"
                                     >
-                                        <span className="text-lg p-2 rounded-lg bg-emerald-500/10 text-emerald-400 group-hover:bg-emerald-500 group-hover:text-white transition-all">
+                                        <span className="text-lg p-2 rounded-lg bg-emerald-500/10 text-emerald-600 group-hover:bg-emerald-500 group-hover:text-white transition-all">
                                             📊
                                         </span>
                                         <div>
                                             <div className="font-bold">Dashboard</div>
-                                            <div className="text-xs text-slate-400 font-normal">Analytics, sales & daily reports</div>
+                                            <div className="text-xs text-gray-500 font-normal">Analytics, sales & daily reports</div>
                                         </div>
                                     </button>
 
                                     <button
                                         onClick={() => { setIsSidebarOpen(false); onNavigate('inventory'); }}
-                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
+                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-gray-800 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left group"
                                     >
                                         <span className="text-lg p-2 rounded-lg bg-indigo-500/10 text-indigo-400 group-hover:bg-indigo-500 group-hover:text-white transition-all">
                                             📦
                                         </span>
                                         <div>
                                             <div className="font-bold">Inventory</div>
-                                            <div className="text-xs text-slate-400 font-normal">Menu items, stock & prices</div>
+                                            <div className="text-xs text-gray-500 font-normal">Menu items, stock & prices</div>
                                         </div>
                                     </button>
 
                                     <button
                                         onClick={() => { setIsSidebarOpen(false); onNavigate('tables'); }}
-                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-slate-200 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left group"
+                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-gray-800 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left group"
                                     >
                                         <span className="text-lg p-2 rounded-lg bg-orange-500/10 text-orange-400 group-hover:bg-orange-500 group-hover:text-white transition-all">
                                             ❖
                                         </span>
                                         <div>
                                             <div className="font-bold">Tables & QR Code Setup</div>
-                                            <div className="text-xs text-slate-400 font-normal">Configure tables & print QR codes</div>
+                                            <div className="text-xs text-gray-500 font-normal">Configure tables & print QR codes</div>
                                         </div>
                                     </button>
 
-                                    <div className="border-t border-slate-800 my-3"></div>
+                                    <button
+                                        onClick={() => { setIsSidebarOpen(false); onNavigate('dashboard'); }}
+                                        className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-bold text-gray-800 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left group"
+                                    >
+                                        <span className="text-lg p-2 rounded-lg bg-amber-500/10 text-amber-600 group-hover:bg-amber-500 group-hover:text-white transition-all">
+                                            🌙
+                                        </span>
+                                        <div>
+                                            <div className="font-bold">Day-End Summary</div>
+                                            <div className="text-xs text-gray-500 font-normal">Today sales & payment breakup (Dashboard)</div>
+                                        </div>
+                                    </button>
+
+                                    <div className="border-t border-gray-200 my-3"></div>
                                 </>
                             )}
 
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-3 py-1">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400 px-3 py-1">
                                 POS Views
                             </div>
 
                             <button
                                 onClick={() => { setIsSidebarOpen(false); setView('dine-in'); }}
-                                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${view === 'dine-in' ? 'bg-orange-500 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
+                                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${view === 'dine-in' ? 'bg-orange-500 text-white' : 'text-gray-700 hover:bg-gray-100'}`}
                             >
                                 <span>🍽️</span> Dine-In Floor Plan (F2)
                             </button>
 
                             <button
                                 onClick={() => { setIsSidebarOpen(false); setView('menu'); }}
-                                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${view === 'menu' ? 'bg-orange-500 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
+                                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${view === 'menu' ? 'bg-orange-500 text-white' : 'text-gray-700 hover:bg-gray-100'}`}
                             >
                                 <span>📋</span> Menu View
                             </button>
 
-                            <div className="border-t border-slate-800 my-3"></div>
+                            <div className="border-t border-gray-200 my-3"></div>
 
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 px-3 py-1">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400 px-3 py-1">
                                 Settings & Tools
                             </div>
 
@@ -1932,7 +1949,7 @@ export default function POS({
                                 <button
                                     type="button"
                                     onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('profile'); setShowThreeDotModal(true); }}
-                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left"
                                 >
                                     <span>🏪</span><span>Restaurant Profile / Settings</span>
                                 </button>
@@ -1941,7 +1958,7 @@ export default function POS({
                                 <button
                                     type="button"
                                     onClick={() => { setIsSidebarOpen(false); setShowStaffAuditModal(true); }}
-                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left"
                                 >
                                     <span>👥</span><span>Staff & PIN Management</span>
                                 </button>
@@ -1949,7 +1966,7 @@ export default function POS({
                             <button
                                 type="button"
                                 onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('printer'); setShowThreeDotModal(true); }}
-                                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left"
                             >
                                 <span>🖨️</span><span>{isManager ? 'Printer Settings' : 'Printer Test Print'}</span>
                             </button>
@@ -1957,7 +1974,7 @@ export default function POS({
                                 <button
                                     type="button"
                                     onClick={() => { setIsSidebarOpen(false); setShowTaxModal(true); }}
-                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left"
                                 >
                                     <span>🧾</span><span>Tax (GST) Settings</span>
                                 </button>
@@ -1965,7 +1982,7 @@ export default function POS({
                             <button
                                 type="button"
                                 onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('backup'); setShowThreeDotModal(true); }}
-                                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left"
                             >
                                 <span>💾</span><span>{isManager ? 'Backup / Restore' : 'Backup Now'}</span>
                             </button>
@@ -1973,7 +1990,7 @@ export default function POS({
                                 <button
                                     type="button"
                                     onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('reports'); setShowThreeDotModal(true); }}
-                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left"
                                 >
                                     <span>📊</span><span>Reports Export (CSV / PDF)</span>
                                 </button>
@@ -1982,7 +1999,7 @@ export default function POS({
                                 <button
                                     type="button"
                                     onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('subscription'); setShowThreeDotModal(true); }}
-                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left"
                                 >
                                     <span>👑</span><span>Subscription / Plan</span>
                                 </button>
@@ -1991,7 +2008,7 @@ export default function POS({
                                 <button
                                     type="button"
                                     onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('updates'); setShowThreeDotModal(true); }}
-                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                    className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left"
                                 >
                                     <span>🔄</span><span>Check for Updates</span>
                                 </button>
@@ -1999,23 +2016,30 @@ export default function POS({
                             <button
                                 type="button"
                                 onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('help'); setShowThreeDotModal(true); }}
-                                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition-all cursor-pointer text-left"
+                                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-all cursor-pointer text-left"
                             >
                                 <span>🆘</span><span>Help / Support</span>
                             </button>
                         </div>
 
                         {/* Drawer Footer */}
-                        <div className="p-4 border-t border-slate-800 space-y-2 bg-slate-950">
+                        <div className="p-4 border-t border-gray-200 space-y-2 bg-white">
+                            <button
+                                type="button"
+                                onClick={() => { setIsSidebarOpen(false); onNavigate('lock'); }}
+                                className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-300 transition-all cursor-pointer"
+                            >
+                                <span>🔒</span><span>Lock Screen</span>
+                            </button>
                             <button
                                 type="button"
                                 onClick={() => { setIsSidebarOpen(false); setThreeDotInitialTab('logout'); setShowThreeDotModal(true); }}
-                                className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-all cursor-pointer"
+                                className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-all cursor-pointer"
                             >
                                 <span>🚪</span><span>Logout</span>
                             </button>
-                            <div className="text-[10px] text-center text-slate-500">
-                                Dine360 POS • {effectiveRestaurantName}
+                            <div className="text-[10px] text-center text-gray-400">
+                                Dine360 POS v1.2.7 • {effectiveRestaurantName}
                             </div>
                         </div>
                     </div>
@@ -2081,20 +2105,6 @@ export default function POS({
                             <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                             <span>👤 {currentUser?.name || 'Staff'} ({currentUser?.role === 'manager' ? 'Manager' : 'Cashier'})</span>
                         </div>
-
-                        {/* Test Bell Sound Button */}
-                        <button
-                            type="button"
-                            onClick={() => {
-                                console.log('Manual Bell Sound Test Triggered!');
-                                playOrderChime();
-                            }}
-                            className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                            title="Click to Test Kitchen Order Bell Sound"
-                        >
-                            <span className="text-sm">🔔</span>
-                            <span>Test Bell</span>
-                        </button>
 
                         {/* View Switcher: Menu View vs Dine In */}
                         <div className="bg-gray-100 p-1 rounded-xl flex border border-gray-200 shadow-2xs">

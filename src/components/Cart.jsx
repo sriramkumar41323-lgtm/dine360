@@ -408,7 +408,7 @@ export default function Cart({
                         </div>
                         <h4 className="text-sm font-bold text-gray-900 mb-1">Select a Table</h4>
                         <p className="text-xs text-gray-500 font-medium max-w-[210px] leading-relaxed">
-                            Please select a table from the left to start ordering.
+                            Tap Dine In above and select a table to start ordering.
                         </p>
                     </div>
                 ) : cart.length === 0 ? (
