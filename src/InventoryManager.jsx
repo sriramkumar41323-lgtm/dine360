@@ -5,6 +5,28 @@ const ipcRenderer = typeof window !== 'undefined' && window.require ? window.req
 
 const CATEGORIES = ["Starters", "Main Course", "Biryanis", "Breads", "Beverages", "Desserts"];
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CLOUD_LOGIN_MSG = 'Owner email login needed for cloud save. ID/phone login is local only. Logout device, login with owner email, then try again. Nothing was changed in cloud.';
+function friendlyCloudError(err) {
+    const msg = String(err?.message || err || '');
+    if (/row-level security|permission denied|42501|jwt|not authorized/i.test(msg)) return CLOUD_LOGIN_MSG;
+    return msg || 'Cloud save failed. Nothing was changed in cloud.';
+}
+// inventory.id may be UUID while item_id is integer: never mix them in one
+// .or(id.eq.<uuid>,item_id.eq.<uuid>) filter (Postgres integer cast error).
+function applyInventoryIdFilter(query, id, numericId) {
+    if (id && UUID_RE.test(String(id))) return query.eq('id', String(id));
+    const num = Number(numericId ?? id);
+    if (!Number.isNaN(num)) return query.eq('item_id', num);
+    return query.eq('id', id);
+}
+async function requireCloudSession() {
+    try {
+        const { data: { session } } = await supabase.auth.getSession();
+        return Boolean(session);
+    } catch { return false; }
+}
+
 const DEFAULT_FORM = {
     name: '',
     price: '',
@@ -137,6 +159,7 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
             return;
         }
 
+        if (!(await requireCloudSession())) { alert(CLOUD_LOGIN_MSG); return; }
         try {
             const { error } = await supabase
                 .from('inventory')
@@ -159,7 +182,7 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
             setStatusMessage(`Category renamed from "${oldName}" to "${trimmedNew}".`);
             fetchInventory();
         } catch (err) {
-            alert('Failed to rename category: ' + err.message);
+            alert('Failed to rename category: ' + friendlyCloudError(err));
         }
     };
 
@@ -169,14 +192,17 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
             if (!confirm(`Warning: "${catName}" currently has ${matchingCount} items in inventory. If you delete it, those items will be reassigned to "General". Proceed?`)) {
                 return;
             }
+            if (!(await requireCloudSession())) { alert(CLOUD_LOGIN_MSG); return; }
             try {
-                await supabase
+                const { error: reassignError } = await supabase
                     .from('inventory')
                     .update({ category: 'General', updated_at: new Date().toISOString() })
                     .eq('restaurant_id', effectiveRestaurantId)
                     .eq('category', catName);
+                if (reassignError) throw reassignError;
             } catch (err) {
-                console.warn('Error reassigning items:', err);
+                alert('Failed to reassign items: ' + friendlyCloudError(err));
+                return;
             }
         } else {
             if (!confirm(`Are you sure you want to delete category "${catName}"?`)) return;
@@ -220,24 +246,34 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
             created_by: staffCreator
         };
 
+        if (!(await requireCloudSession())) {
+            // Keep the typed form as-is so the item details are not lost.
+            alert(CLOUD_LOGIN_MSG);
+            setStatusMessage(CLOUD_LOGIN_MSG);
+            return;
+        }
         try {
             if (editingItemId) {
-                // Update in Supabase scoped to this restaurant
-                const { error } = await supabase
-                    .from('inventory')
-                    .update({
-                        name: payload.name,
-                        price: payload.price,
-                        category: payload.category,
-                        type: payload.type,
-                        stock_qty: payload.stock_qty,
-                        is_active: payload.is_active,
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq('restaurant_id', restaurantId)
-                    .or(`id.eq.${editingItemId},item_id.eq.${editingItemId}`);
-
+                // Update in Supabase scoped to this restaurant (typed id filter)
+                const updateQuery = applyInventoryIdFilter(
+                    supabase
+                        .from('inventory')
+                        .update({
+                            name: payload.name,
+                            price: payload.price,
+                            category: payload.category,
+                            type: payload.type,
+                            stock_qty: payload.stock_qty,
+                            is_active: payload.is_active,
+                            updated_at: new Date().toISOString()
+                        })
+                        .eq('restaurant_id', restaurantId),
+                    editingItemId,
+                    editingNumericItemId
+                );
+                const { data: updatedRows, error } = await updateQuery.select('id, item_id');
                 if (error) throw error;
+                if (!updatedRows || updatedRows.length === 0) throw new Error(CLOUD_LOGIN_MSG);
                 setStatusMessage("Item updated successfully in Supabase!");
                 
                 // Sync local SQLite without re-inserting duplicate into Supabase
@@ -273,7 +309,7 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
             fetchInventory();
         } catch (err) {
             console.error("Error saving inventory item to Supabase:", err);
-            alert(`Error: ${err.message || 'Database error occurred'}`);
+            alert(`Error: ${friendlyCloudError(err)}`);
         }
     };
 
@@ -292,52 +328,71 @@ export default function InventoryManager({ onNavigate, currentUser, restaurantId
     };
 
     const handleToggleAvailable = async (item) => {
-        const nextActive = item.is_active === false ? true : false;
+        const prevActive = item.is_active !== false;
+        const nextActive = !prevActive;
         const targetId = item.id || item.item_id;
         const numericId = Number(item.item_id || item.id);
+        const applyUi = (val) => setItems(prev => prev.map(i => (i.id === item.id || i.item_id === item.item_id) ? { ...i, is_active: val } : i));
 
-        setItems(prev => prev.map(i => (i.id === item.id || i.item_id === item.item_id) ? { ...i, is_active: nextActive } : i));
-
-        try {
-            const { error } = await supabase
-                .from('inventory')
-                .update({ is_active: nextActive, updated_at: new Date().toISOString() })
-                .eq('restaurant_id', effectiveRestaurantId)
-                .or(`id.eq.${targetId},item_id.eq.${numericId}`);
-            if (error) throw error;
-            setStatusMessage(`"${item.name}" ${nextActive ? 'enabled (visible on POS & Website)' : 'turned OFF (hidden from POS & Website)'}.`);
-        } catch (err) {
-            console.warn('Toggle availability cloud warning:', err);
+        if (!(await requireCloudSession())) {
+            setStatusMessage(CLOUD_LOGIN_MSG);
+            alert(CLOUD_LOGIN_MSG);
+            return; // UI unchanged: do not claim On/Off changed
         }
-
+        applyUi(nextActive); // optimistic, reverted below on any cloud failure
+        try {
+            const toggleQuery = applyInventoryIdFilter(
+                supabase
+                    .from('inventory')
+                    .update({ is_active: nextActive, updated_at: new Date().toISOString() })
+                    .eq('restaurant_id', effectiveRestaurantId),
+                targetId,
+                numericId
+            );
+            const { data: updatedRows, error } = await toggleQuery.select('id, item_id');
+            if (error) throw error;
+            if (!updatedRows || updatedRows.length === 0) throw new Error(CLOUD_LOGIN_MSG);
+        } catch (err) {
+            applyUi(prevActive); // revert: no success toast, no local toggle
+            console.warn('Toggle availability cloud warning:', err);
+            setStatusMessage(`"${item.name}" was NOT changed. ${friendlyCloudError(err)}`);
+            alert(`"${item.name}" was NOT changed. ${friendlyCloudError(err)}`);
+            return;
+        }
         if (!isNaN(numericId)) {
             if (ipcRenderer?.invoke) await ipcRenderer.invoke('toggle-inventory-active', { itemId: numericId, isActive: nextActive });
             else if (window.electronAPI?.toggleInventoryActive) await window.electronAPI.toggleInventoryActive({ itemId: numericId, isActive: nextActive });
         }
+        setStatusMessage(`"${item.name}" ${nextActive ? 'enabled (visible on POS & Website)' : 'turned OFF (hidden from POS & Website)'}.`);
     };
 
     const handleDeleteClick = async (itemId, name, numericItemId) => {
         if (!confirm(`Are you sure you want to delete "${name}" from inventory?`)) return;
+        if (!(await requireCloudSession())) { alert(CLOUD_LOGIN_MSG); setStatusMessage(CLOUD_LOGIN_MSG); return; }
 
         try {
-            const { error } = await supabase
-                .from('inventory')
-                .delete()
-                .eq('restaurant_id', effectiveRestaurantId)
-                .or(`id.eq.${itemId},item_id.eq.${numericItemId || itemId}`);
-
+            const deleteQuery = applyInventoryIdFilter(
+                supabase
+                    .from('inventory')
+                    .delete()
+                    .eq('restaurant_id', effectiveRestaurantId),
+                itemId,
+                numericItemId
+            );
+            const { data: deletedRows, error } = await deleteQuery.select('id, item_id');
             if (error) throw error;
-            setStatusMessage(`"${name}" deleted successfully.`);
-            fetchInventory();
+            if (!deletedRows || deletedRows.length === 0) throw new Error(CLOUD_LOGIN_MSG);
         } catch (err) {
             console.error("Error deleting from Supabase:", err);
-            alert(`Error deleting item: ${err.message || 'Database error'}`);
+            alert(`Error deleting item: ${friendlyCloudError(err)}`);
+            return; // keep local copy too: cloud and local must not diverge
         }
-
-        // Sync SQLite using numeric item_id
+        setStatusMessage(`"${name}" deleted successfully.`);
+        // Sync SQLite using numeric item_id only after cloud delete succeeded
         if (ipcRenderer && numericItemId) {
             ipcRenderer.send('delete-item', Number(numericItemId));
         }
+        fetchInventory();
     };
 
     const handleCancelEdit = () => {

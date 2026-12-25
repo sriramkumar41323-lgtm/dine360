@@ -70,6 +70,7 @@ export default function POS({
     const [lastErrorMsg, setLastErrorMsg] = useState('');
     const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
     const [pendingSyncCount, setPendingSyncCount] = useState(0);
+    const [lastSyncError, setLastSyncError] = useState('');
     const [isManualSyncing, setIsManualSyncing] = useState(false);
 
     // Tables dynamically loaded from Supabase for effectiveRestaurantId
@@ -292,17 +293,24 @@ export default function POS({
         }
     };
 
+    const applySyncStatus = useCallback((res) => {
+        if (!res || typeof res.pendingCount !== 'number') return;
+        setPendingSyncCount(res.pendingCount);
+        if (res.lastSyncTime) setLastSyncTime(res.lastSyncTime);
+        const errText = res.lastSyncError || res.lastError || res.error || '';
+        if (errText) setLastSyncError(String(errText));
+        else if (res.pendingCount === 0) setLastSyncError('');
+        else if (res.success === false) setLastSyncError('Cloud sync failed. Owner email login may be needed.');
+    }, []);
+
     const refreshSyncStatus = useCallback(async () => {
         try {
             let res = null;
             if (ipcRenderer?.invoke) res = await ipcRenderer.invoke('get-sync-status');
             else if (window.electronAPI?.getSyncStatus) res = await window.electronAPI.getSyncStatus();
-            if (res && typeof res.pendingCount === 'number') {
-                setPendingSyncCount(res.pendingCount);
-                if (res.lastSyncTime) setLastSyncTime(res.lastSyncTime);
-            }
-        } catch { }
-    }, []);
+            applySyncStatus(res);
+        } catch (err) { setLastSyncError(err?.message || 'Could not read sync status.'); }
+    }, [applySyncStatus]);
 
     const handleTriggerCloudSync = useCallback(async () => {
         if (!navigator.onLine) return;
@@ -311,16 +319,17 @@ export default function POS({
             let res = null;
             if (ipcRenderer?.invoke) res = await ipcRenderer.invoke('trigger-cloud-sync');
             else if (window.electronAPI?.triggerCloudSync) res = await window.electronAPI.triggerCloudSync();
-            if (res && typeof res.pendingCount === 'number') {
-                setPendingSyncCount(res.pendingCount);
-                if (res.lastSyncTime) setLastSyncTime(res.lastSyncTime);
+            applySyncStatus(res);
+            if (res && typeof res.pendingCount === 'number' && res.pendingCount > 0 && !(res.lastSyncError || res.lastError || res.error)) {
+                setLastSyncError('Cloud sync did not finish. Owner email login may be needed, or check internet.');
             }
         } catch (err) {
             console.warn('Manual/auto cloud sync warning:', err);
+            setLastSyncError(err?.message || 'Cloud sync failed.');
         } finally {
             setIsManualSyncing(false);
         }
-    }, []);
+    }, [applySyncStatus]);
 
     useEffect(() => {
         refreshSyncStatus();
@@ -334,17 +343,11 @@ export default function POS({
 
         let unlistenSync = null;
         if (ipcRenderer?.on) {
-            const h = (event, status) => {
-                if (status && typeof status.pendingCount === 'number') setPendingSyncCount(status.pendingCount);
-                if (status?.lastSyncTime) setLastSyncTime(status.lastSyncTime);
-            };
+            const h = (event, status) => applySyncStatus(status);
             ipcRenderer.on('sync-status-updated', h);
             unlistenSync = () => ipcRenderer.removeListener('sync-status-updated', h);
         } else if (window.electronAPI?.onSyncStatusUpdated) {
-            unlistenSync = window.electronAPI.onSyncStatusUpdated((status) => {
-                if (status && typeof status.pendingCount === 'number') setPendingSyncCount(status.pendingCount);
-                if (status?.lastSyncTime) setLastSyncTime(status.lastSyncTime);
-            });
+            unlistenSync = window.electronAPI.onSyncStatusUpdated((status) => applySyncStatus(status));
         }
 
         return () => {
@@ -352,7 +355,7 @@ export default function POS({
             window.removeEventListener('offline', onNetOffline);
             if (unlistenSync) unlistenSync();
         };
-    }, [refreshSyncStatus, handleTriggerCloudSync]);
+    }, [refreshSyncStatus, handleTriggerCloudSync, applySyncStatus]);
 
     // 100% Dynamic Supabase Inventory Fetcher (Scoped by restaurant_id) with Local SQLite Fallback
     const fetchInventoryFromCloud = useCallback(async () => {
@@ -2171,7 +2174,7 @@ export default function POS({
                                 <span>🚪</span><span>Logout</span>
                             </button>
                             <div className="text-[10px] text-center text-gray-400">
-                                Dine360 POS v1.2.10 • {effectiveRestaurantName}
+                                Dine360 POS v1.2.11 • {effectiveRestaurantName}
                             </div>
                         </div>
                     </div>
@@ -2212,10 +2215,21 @@ export default function POS({
                                         onClick={handleTriggerCloudSync}
                                         disabled={isManualSyncing}
                                         className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 cursor-pointer disabled:bg-amber-100 disabled:text-amber-900 disabled:border-amber-400 disabled:cursor-not-allowed disabled:opacity-100"
-                                        title="Click to sync pending offline bills to cloud now"
+                                        title={lastSyncError ? `Sync error: ${lastSyncError} Click to retry.` : 'Click to sync pending offline bills to cloud now'}
                                     >
                                         <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse"></span>
-                                        {isManualSyncing ? 'Syncing...' : `Pending (${pendingSyncCount})`}
+                                        {isManualSyncing ? 'Syncing...' : `Pending (${pendingSyncCount})${lastSyncError ? ' ⚠' : ''}`}
+                                    </button>
+                                ) : lastSyncError ? (
+                                    <button
+                                        type="button"
+                                        onClick={handleTriggerCloudSync}
+                                        disabled={isManualSyncing}
+                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 cursor-pointer disabled:opacity-60"
+                                        title={`Sync error: ${lastSyncError} Click to retry.`}
+                                    >
+                                        <span className="h-2 w-2 rounded-full bg-rose-500"></span>
+                                        {isManualSyncing ? 'Syncing...' : 'Sync error ⚠'}
                                     </button>
                                 ) : (
                                     <span

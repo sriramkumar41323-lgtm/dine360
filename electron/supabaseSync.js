@@ -20,9 +20,13 @@ export function isCloudConfigured() {
 }
 
 export async function setCloudAuthSession(session) {
-    if (!isCloudConfigured() || !session?.access_token || !session?.refresh_token) return false;
+    if (!isCloudConfigured()) return false;
     try {
         const client = getSupabaseClient();
+        if (!session || !session.access_token || !session.refresh_token) {
+            await client.auth.signOut({ scope: 'local' }).catch(() => { });
+            return true;
+        }
         const { error } = await client.auth.setSession({
             access_token: session.access_token,
             refresh_token: session.refresh_token
@@ -111,7 +115,7 @@ export async function registerRestaurantInCloud(restaurantData) {
  * Sync Ticket to Supabase Cloud (idempotent upsert + item replacement)
  */
 export async function syncTicketToCloud(restaurantId, orderData, ticketId) {
-    if (!isCloudConfigured() || !restaurantId || !ticketId) return false;
+    if (!isCloudConfigured() || !restaurantId || !ticketId) return { ok: false, error: 'Missing restaurant or ticket ID' };
 
     try {
         const client = getSupabaseClient();
@@ -139,7 +143,10 @@ export async function syncTicketToCloud(restaurantId, orderData, ticketId) {
 
         if (ticketError) {
             console.error('[Supabase] Failed to sync ticket:', ticketError.message || ticketError);
-            return false;
+            const msg = /row-level security|permission denied|42501|jwt/i.test(ticketError.message || '')
+                ? 'Owner email login required for cloud sync.'
+                : (ticketError.message || 'Cloud sync failed');
+            return { ok: false, error: msg };
         }
 
         // 2. Replace line items cleanly so retries never duplicate rows
@@ -164,14 +171,14 @@ export async function syncTicketToCloud(restaurantId, orderData, ticketId) {
             const { error: itemErr } = await client.from('sales_ticket_items').insert(ticketItemsRows);
             if (itemErr) {
                 console.warn('[Supabase] Failed to insert ticket items:', itemErr.message);
-                return false;
+                return { ok: false, error: itemErr.message };
             }
         }
         console.log(`[Supabase] Ticket #${ticketId} synced to cloud successfully.`);
-        return true;
+        return { ok: true, error: '' };
     } catch (err) {
         console.warn('[Supabase] Background ticket sync skipped (network/offline):', err.message);
-        return false;
+        return { ok: false, error: err.message || 'Network/offline error' };
     }
 }
 
@@ -180,18 +187,21 @@ export async function syncTicketToCloud(restaurantId, orderData, ticketId) {
  */
 export async function syncPendingTicketsQueue(defaultRestaurantId, pendingTickets = []) {
     if (!isCloudConfigured() || !Array.isArray(pendingTickets) || pendingTickets.length === 0) {
-        return { syncedIds: [] };
+        return { syncedIds: [], lastError: '' };
     }
     const syncedIds = [];
+    let lastError = '';
     for (const ticket of pendingTickets) {
         const targetResId = ticket.restaurant_id || defaultRestaurantId;
         if (!targetResId) continue;
-        const ok = await syncTicketToCloud(targetResId, ticket, ticket.ticket_id);
-        if (ok) {
+        const res = await syncTicketToCloud(targetResId, ticket, ticket.ticket_id);
+        if (res?.ok) {
             syncedIds.push(ticket.ticket_id);
+        } else if (res?.error) {
+            lastError = res.error;
         }
     }
-    return { syncedIds };
+    return { syncedIds, lastError };
 }
 
 /**

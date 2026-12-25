@@ -23,6 +23,8 @@ export default function Registration({ onRegistered, onNavigate }) {
     // UI Status
     const [isLoading, setIsLoading] = useState(false);
     const [errorMsg, setErrorMsg] = useState('');
+    const [warningMsg, setWarningMsg] = useState('');
+    const [pendingLocalLogin, setPendingLocalLogin] = useState(false);
     const [successData, setSuccessData] = useState(null);
 
     const handleRegister = async (e) => {
@@ -45,6 +47,7 @@ export default function Registration({ onRegistered, onNavigate }) {
 
         // Optional / Recommended Supabase Auth sign-up for owner-scoped RLS
         let authOwnerId = null;
+        let authWarning = null;
         if (ownerEmail.trim() && navigator.onLine) {
             try {
                 const { data: authData, error: authErr } = await supabase.auth.signUp({
@@ -52,6 +55,7 @@ export default function Registration({ onRegistered, onNavigate }) {
                     password
                 });
                 if (authErr && !/already registered/i.test(authErr.message)) {
+                    authWarning = `Owner email account was not created/linked: ${authErr.message}. Cloud sync needs owner email login.`;
                     console.warn('Supabase Auth signUp warning:', authErr.message);
                 } else {
                     authOwnerId = authData?.user?.id || null;
@@ -62,8 +66,13 @@ export default function Registration({ onRegistered, onNavigate }) {
                     }
                 }
             } catch (authEx) {
+                authWarning = 'Owner email account was not created/linked (offline or network error). Cloud sync needs owner email login.';
                 console.warn('Supabase Auth signUp deferred (offline fallback):', authEx);
             }
+        } else if (!ownerEmail.trim()) {
+            authWarning = 'No owner email given. This restaurant is local-only until an owner email is linked; cloud sync needs owner email login.';
+        } else if (!navigator.onLine) {
+            authWarning = 'Offline during registration: owner email account was not created/linked yet. Cloud sync needs owner email login when online.';
         }
 
         const payload = {
@@ -103,8 +112,10 @@ export default function Registration({ onRegistered, onNavigate }) {
                 try {
                     const pwBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(password)));
                     const pwHash = Array.from(new Uint8Array(pwBuf)).map(b => b.toString(16).padStart(2, '0')).join('');
-                    await supabase.from('restaurants').upsert({
+                    const { error: cloudUpsertError } = await supabase.from('restaurants').upsert({
                         restaurant_id: randId,
+                        owner_id: authOwnerId,
+                        owner_email: ownerEmail.trim() || null,
                         name: restaurantName,
                         phone: phone,
                         owner_name: ownerName,
@@ -118,18 +129,29 @@ export default function Registration({ onRegistered, onNavigate }) {
                         plan_expiry_date: trialEnd,
                         is_active: true
                     });
+                    if (cloudUpsertError) throw cloudUpsertError;
                     console.log('[Supabase] Browser registration synced to cloud:', randId);
+                    result = {
+                        success: true,
+                        restaurant_id: randId,
+                        restaurant_name: restaurantName,
+                        plan_validity_days: 7,
+                        days_remaining: 7,
+                        cloudSynced: true,
+                        cloudError: null
+                    };
                 } catch (sbErr) {
                     console.warn('[Supabase] Browser cloud sync error:', sbErr);
+                    result = {
+                        success: true,
+                        restaurant_id: randId,
+                        restaurant_name: restaurantName,
+                        plan_validity_days: 7,
+                        days_remaining: 7,
+                        cloudSynced: false,
+                        cloudError: sbErr?.message || 'Cloud row was not created.'
+                    };
                 }
-
-                result = {
-                    success: true,
-                    restaurant_id: randId,
-                    restaurant_name: restaurantName,
-                    plan_validity_days: 7,
-                    days_remaining: 7
-                };
             }
 
             if (result && result.success) {
@@ -142,7 +164,11 @@ export default function Registration({ onRegistered, onNavigate }) {
                     localStorage.setItem('dine360_location', location.trim());
                     localStorage.setItem('dine360_phone', phone.trim());
                 }
-                setSuccessData(result);
+                setSuccessData({
+                    ...result,
+                    cloudSynced: result.cloudSynced ?? (authWarning ? false : undefined),
+                    cloudError: result.cloudError || authWarning || null
+                });
             } else {
                 setErrorMsg(result?.error || 'Registration failed. Please try again.');
             }
@@ -157,6 +183,8 @@ export default function Registration({ onRegistered, onNavigate }) {
     const handleLogin = async (e) => {
         e.preventDefault();
         setErrorMsg('');
+        setWarningMsg('');
+        setPendingLocalLogin(false);
 
         if (!loginIdentifier.trim()) return setErrorMsg('Please enter your Owner Email, Restaurant ID, or Phone number.');
         if (!loginPassword) return setErrorMsg('Please enter your password.');
@@ -200,6 +228,25 @@ export default function Registration({ onRegistered, onNavigate }) {
                     if (ownedRows && ownedRows.length > 0) {
                         cloudRecord = ownedRows[0];
                     }
+                }
+                if (!cloudRecord) {
+                    // Owner row may exist with owner_email set but owner_id null.
+                    // Try to claim it (fix-owner-link-2026-12-25.sql). Never
+                    // silently fall back to ID/phone lookup after email login:
+                    // that leaves RLS owner-only writes failing later.
+                    try {
+                        const { data: claimed, error: claimErr } = await supabase
+                            .rpc('claim_restaurant_by_email', {});
+                        if (!claimErr && Array.isArray(claimed) && claimed.length > 0) {
+                            cloudRecord = claimed[0];
+                        }
+                    } catch { /* handled by owner-link error below */ }
+                }
+                if (!cloudRecord) {
+                    try { await supabase.auth.signOut(); } catch { }
+                    setErrorMsg('Owner email login worked, but no restaurant is linked to this email yet (owner_id is empty or owner_email does not match). Run supabase/fix-owner-link-2026-12-25.sql in Supabase, set owner_email for your Restaurant ID, then login with owner email again. Local ID/phone login will not enable cloud sync.');
+                    setIsLoading(false);
+                    return;
                 }
             }
 
@@ -294,6 +341,21 @@ export default function Registration({ onRegistered, onNavigate }) {
                 if (effectivePayload.phone) {
                     localStorage.setItem('dine360_phone', effectivePayload.phone);
                 }
+                // ID/phone login creates NO Supabase Auth session, so owner-only
+                // RLS will block cloud writes/sync. Warn clearly, but still
+                // allow local POS use after the user taps Continue.
+                let hasAuthSession = authVerified;
+                if (!hasAuthSession) {
+                    try {
+                        const { data: { session } } = await supabase.auth.getSession();
+                        hasAuthSession = Boolean(session);
+                    } catch { hasAuthSession = false; }
+                }
+                if (!isEmail && !hasAuthSession) {
+                    setWarningMsg('Local login only: Restaurant ID / phone login does not create a cloud session. Billing works on this PC, but cloud sync, inventory cloud save and website menu updates need owner email login. Logout device and login with owner email for cloud sync.');
+                    setPendingLocalLogin(true);
+                    return;
+                }
                 if (onRegistered) {
                     onRegistered();
                 } else if (onNavigate) {
@@ -349,6 +411,16 @@ export default function Registration({ onRegistered, onNavigate }) {
                         </div>
                     </div>
 
+                    {successData.cloudSynced === true && (
+                        <div className="p-3 bg-emerald-950/50 border border-emerald-500/40 rounded-xl mb-4 text-xs text-emerald-200 text-left">
+                            ✅ <strong>Cloud Synced:</strong> Restaurant row created in Supabase. Login with owner email on other terminals for cloud sync.
+                        </div>
+                    )}
+                    {successData.cloudSynced !== true && successData.cloudSynced !== false && (
+                        <div className="p-3 bg-amber-950/50 border border-amber-500/40 rounded-xl mb-4 text-xs text-amber-200 text-left">
+                            ⚠️ <strong>Cloud Sync Unknown:</strong> Saved locally. {successData.cloudError || 'Login with owner email and check cloud sync before relying on website/owner dashboard.'}
+                        </div>
+                    )}
                     {successData.cloudSynced === false && (
                         <div className="p-3 bg-rose-950/50 border border-rose-500/40 rounded-xl mb-4 text-xs text-rose-200 text-left">
                             ⚠️ <strong>Cloud Sync Pending:</strong> Saved locally on this PC, but Supabase could not create the cloud row yet ({successData.cloudError || 'Run step6-architecture-security.sql in Supabase first'}).
@@ -490,6 +562,25 @@ export default function Registration({ onRegistered, onNavigate }) {
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                                 </svg>
                                 <span>{errorMsg}</span>
+                            </div>
+                        )}
+
+                        {warningMsg && (
+                            <div className="mb-6 p-3.5 bg-amber-950/50 border border-amber-500/40 rounded-xl text-xs font-medium text-amber-200">
+                                <p>⚠️ {warningMsg}</p>
+                                {pendingLocalLogin && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setPendingLocalLogin(false);
+                                            if (onRegistered) onRegistered();
+                                            else if (onNavigate) onNavigate('pos');
+                                        }}
+                                        className="mt-3 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold rounded-lg cursor-pointer"
+                                    >
+                                        Continue to POS (local only) →
+                                    </button>
+                                )}
                             </div>
                         )}
 

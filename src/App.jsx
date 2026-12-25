@@ -140,6 +140,19 @@ export default function App() {
     };
   }, [checkLicenseAndSecurity]);
 
+  // Keep main-process Supabase session in step with renderer auth.
+  // On sign-out we push null; current main returns success:false for null
+  // (harmless), and the manual main.js edit makes null clear its session.
+  useEffect(() => {
+    const { data: listener } = supabase.auth.onAuthStateChange(async (_event, session) => {
+      try {
+        if (ipcRenderer?.invoke) await ipcRenderer.invoke('set-supabase-session', session);
+        else if (window.electronAPI?.setSupabaseSession) await window.electronAPI.setSupabaseSession(session);
+      } catch { }
+    });
+    return () => listener?.subscription?.unsubscribe?.();
+  }, []);
+
   // Global Realtime Listener scoped to active restaurant
   useEffect(() => {
     const activeResId = licenseInfo?.restaurantId;
@@ -224,7 +237,7 @@ export default function App() {
     }
   };
 
-  const handleNavigate = (screen) => {
+  const handleNavigate = async (screen) => {
     if (screen === 'lock') {
       if (currentUser) {
         safeAudit({
@@ -261,10 +274,24 @@ export default function App() {
         safeAudit({ staff_id: currentUser?.user_id, staff_name: currentUser?.name, staff_role: currentUser?.role, action: 'unauthorized_navigation', details: `Blocked device-logout for role ${currentUser?.role || 'none'}` });
         return;
       }
-      localStorage.removeItem('dine360_is_registered');
-      localStorage.removeItem('dine360_restaurant_id');
-      localStorage.removeItem('dine360_restaurant_name');
-      try { supabase.auth.signOut(); } catch { }
+      // Device logout must clear renderer + main/SQLite together, otherwise
+      // main keeps the old restaurant/session and next boot diverges.
+      // reset-registration deletes only app_settings registration keys
+      // (incl. profile/tax/printer settings + supabase_auth_session);
+      // it does NOT delete menu/inventory, bills/tickets or staff.
+      try { await supabase.auth.signOut(); } catch { }
+      try {
+        if (ipcRenderer?.invoke) await ipcRenderer.invoke('reset-registration');
+        else if (window.electronAPI?.resetRegistration) await window.electronAPI.resetRegistration();
+      } catch (err) {
+        console.warn('Device logout reset-registration warning:', err);
+      }
+      try {
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith('dine360_'))
+          .forEach((k) => localStorage.removeItem(k));
+      } catch { }
+      setLicenseInfo(null);
       setLockReason('');
       setCurrentUser(null);
       setIsRegistered(false);

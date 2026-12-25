@@ -198,34 +198,40 @@ function createWindow() {
 }
 
 let syncQueueRunning = false;
+let lastSyncError = '';
 
 async function runBackgroundCloudSync() {
-    if (syncQueueRunning) return { success: true, skipped: true };
+    if (syncQueueRunning) return { success: true, skipped: true, lastSyncError };
     syncQueueRunning = true;
     try {
         const restaurantId = await new Promise((resolve) => {
             getSetting('restaurant_id', (err, val) => resolve(!err ? val : null));
         });
-        if (!restaurantId) return { success: true, synced: 0 };
+        if (!restaurantId) return { success: true, synced: 0, lastSyncError: '' };
 
         const pendingTickets = await new Promise((resolve) => {
             getPendingCloudSyncTickets((err, rows) => resolve(!err ? (rows || []) : []));
         });
-        if (!pendingTickets.length) return { success: true, synced: 0 };
+        if (!pendingTickets.length) {
+            lastSyncError = '';
+            return { success: true, synced: 0, lastSyncError: '' };
+        }
 
-        const { syncedIds } = await syncPendingTicketsQueue(restaurantId, pendingTickets);
+        const { syncedIds, lastError } = await syncPendingTicketsQueue(restaurantId, pendingTickets);
         if (syncedIds.length > 0) {
             await new Promise((resolve) => markTicketsCloudSynced(syncedIds, () => resolve()));
-            if (mainWindow && !mainWindow.isDestroyed()) {
-                getCloudSyncStatus((err, status) => {
-                    if (!err) mainWindow.webContents.send('sync-status-updated', status);
-                });
-            }
         }
-        return { success: true, synced: syncedIds.length };
+        lastSyncError = lastError || '';
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            getCloudSyncStatus((err, status) => {
+                if (!err) mainWindow.webContents.send('sync-status-updated', { ...status, lastSyncError });
+            });
+        }
+        return { success: !lastSyncError, synced: syncedIds.length, lastSyncError };
     } catch (err) {
-        console.warn('[Background Sync] Deferred:', err?.message || err);
-        return { success: false, error: err?.message || 'Sync error' };
+        lastSyncError = err?.message || 'Sync error';
+        console.warn('[Background Sync] Deferred:', lastSyncError);
+        return { success: false, error: lastSyncError, lastSyncError };
     } finally {
         syncQueueRunning = false;
     }
@@ -885,8 +891,8 @@ ipcMain.handle('open-cash-drawer', async (event, opts = {}) => {
 ipcMain.handle('get-sync-status', async () => {
     return new Promise((resolve) => {
         getCloudSyncStatus((err, status) => {
-            if (err) resolve({ success: false, pendingCount: 0, lastSyncTime: null });
-            else resolve({ success: true, ...status });
+            if (err) resolve({ success: false, pendingCount: 0, lastSyncTime: null, lastSyncError });
+            else resolve({ success: true, ...status, lastSyncError });
         });
     });
 });
@@ -895,22 +901,24 @@ ipcMain.handle('trigger-cloud-sync', async () => {
     const res = await runBackgroundCloudSync();
     return await new Promise((resolve) => {
         getCloudSyncStatus((err, status) => {
-            resolve({ ...res, ...(!err ? status : {}) });
+            resolve({ ...res, ...(!err ? status : {}), lastSyncError: res?.lastSyncError ?? lastSyncError });
         });
     });
 });
 
 ipcMain.handle('set-supabase-session', async (event, session) => {
-    if (session?.access_token && session?.refresh_token) {
-        saveSetting('supabase_auth_session', JSON.stringify({
-            access_token: session.access_token,
-            refresh_token: session.refresh_token
-        }), () => { });
-        const applied = await setCloudAuthSession(session);
-        if (applied) runBackgroundCloudSync();
-        return { success: applied };
+    if (!session || !session.access_token || !session.refresh_token) {
+        saveSetting('supabase_auth_session', '', () => { });
+        const cleared = await setCloudAuthSession(null);
+        return { success: cleared, cleared: true };
     }
-    return { success: false };
+    saveSetting('supabase_auth_session', JSON.stringify({
+        access_token: session.access_token,
+        refresh_token: session.refresh_token
+    }), () => { });
+    const applied = await setCloudAuthSession(session);
+    if (applied) runBackgroundCloudSync();
+    return { success: applied };
 });
 
 ipcMain.handle('cache-cloud-inventory', async (event, { restaurantId, items }) => {
